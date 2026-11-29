@@ -2,7 +2,7 @@
 
 ## 1.4.0
 
-Needs SPT 4.1.x (made on 4.1.6). Install over 1.3.0; your rooms and the places you moved areas to carry over. Nothing changed on the server.
+Needs SPT 4.1.x (made on 4.1.6). Install over 1.3.0 (client and server) and restart the SPT server; your rooms and the places you moved areas to carry over.
 
 <!-- floor plan showcase video goes here -->
 

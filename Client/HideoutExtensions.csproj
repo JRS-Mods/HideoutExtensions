@@ -8,7 +8,7 @@
     <Copyright>Copyright Â© 2026 JRS</Copyright>
     <RootNamespace>HideoutExtensions</RootNamespace>
     <LangVersion>latest</LangVersion>
-    <Version>1.4.1</Version>
+    <Version>1.4.0</Version>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <DebugType>none</DebugType>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
