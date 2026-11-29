@@ -24,7 +24,7 @@ namespace HideoutExtensions
             this.site = site;
             at = Extensions.Point(from.Position);
             face = Quaternion.Euler(0, from.Facing, 0);
-            exit = Extensions.Point(to.Position) + Quaternion.Euler(0, to.Facing, 0) * Vector3.forward * Out;
+            exit = Extensions.Point(to.Position) + Geometry.Forward(to.Facing) * Out;
             // Walking into this side (against its face) comes out of the other along its face.
             turn = to.Facing - (from.Facing + 180);
         }

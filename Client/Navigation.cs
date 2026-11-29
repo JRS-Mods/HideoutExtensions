@@ -24,10 +24,10 @@ namespace HideoutExtensions
         /// <paramref name="doorways"/> (each a floor point mid-doorway and the way its first side faces, and how far the
         /// other side is behind it).
         /// </summary>
-        public static void Build(Transform root, IList<SpotInfo> rooms, IList<(Vector3 at, float facing, float depth)> doorways)
+        public static void Build(Transform root, IList<SpotInfo> rooms, IList<(Vector3 at, float facing, float depth)> doorways, string plans = "")
         {
-            // The same rooms and doorways as last time: the navmesh there is still right.
-            string key = string.Join(",", rooms.Select(r => r.Id)) + "|" + string.Join(";", doorways.Select(d => $"{d.at}/{d.facing}/{d.depth}"));
+            // The same rooms, doorways and floor plans as last time: the navmesh there is still right.
+            string key = string.Join(",", rooms.Select(r => r.Id)) + "|" + string.Join(";", doorways.Select(d => $"{d.at}/{d.facing}/{d.depth}")) + "|" + plans;
             if (key == builtKey && data.valid) return;
             Clear();
             builtKey = key;
@@ -86,7 +86,7 @@ namespace HideoutExtensions
                 int joined = 0;
                 foreach (var (at, facing, depth) in doorways)
                 {
-                    Vector3 face = Quaternion.Euler(0, facing, 0) * Vector3.forward;
+                    Vector3 face = Geometry.Forward(facing);
                     if (!NavMesh.SamplePosition(at + face * Through, out NavMeshHit near, 1.2f, NavMesh.AllAreas)
                         || !NavMesh.SamplePosition(at - face * (depth + Through), out NavMeshHit far, 1.2f, NavMesh.AllAreas)) continue;
                     NavMeshLinkInstance link = NavMesh.AddLink(new NavMeshLinkData

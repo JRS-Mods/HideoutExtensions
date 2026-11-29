@@ -1,10 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Comfort.Common;
-using EFT.Hideout;
 using Newtonsoft.Json;
-using SPT.Common.Http;
 using UnityEngine;
 
 namespace HideoutExtensions
@@ -16,17 +13,14 @@ namespace HideoutExtensions
     /// </summary>
     internal static class RaidCopy
     {
-        private const string Route = "/hideoutextensions/spots";
-
         internal sealed class Snapshot
         {
             [JsonProperty("built")] public List<string> Built = new List<string>();
             [JsonProperty("areas")] public Dictionary<string, AreaMover.Placement> Areas = new Dictionary<string, AreaMover.Placement>();
+            /// <summary>The floor plan: walls, doors and openings in the rooms, and through the hideout's own walls. Missing
+            /// (a snapshot from before 1.4): the playing profile's own.</summary>
+            [JsonProperty("plans")] public Dictionary<string, RoomPlan> Plans;
         }
-
-        private sealed class Reply { [JsonProperty("spots")] public List<SpotInfo> Spots { get; set; } }
-
-        private static long Now => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
         /// <summary>The playing profile's built rooms and moved areas.</summary>
         internal static string Take()
@@ -36,22 +30,15 @@ namespace HideoutExtensions
             {
                 if (Plugin.Enabled.Value)
                 {
-                    string json = RequestHandler.PostJson(Route, "{}");
-                    var spots = string.IsNullOrEmpty(json) ? null : JsonConvert.DeserializeObject<Reply>(json)?.Spots;
-                    // The hideout's own records first (a build that finished since the server last said), then the server.
-                    var records = Singleton<HideoutRepresentation>.Instantiated ? Singleton<HideoutRepresentation>.Instance.ImprovementController?._improvementDataBy : null;
-                    foreach (SpotInfo spot in spots ?? new List<SpotInfo>())
-                    {
-                        bool built = records != null && records.TryGetValue(spot.Id, out ImprovementData data)
-                            ? data.Completed || (data.CompleteTimestamp > 0 && data.CompleteTimestamp <= Now)
-                            : spot.State == "built" || (spot.State == "building" && spot.CompleteAt > 0 && spot.CompleteAt <= Now);
-                        if (built) snapshot.Built.Add(spot.Id);
-                    }
+                    foreach (SpotInfo spot in Extensions.Fetch()?.Spots ?? new List<SpotInfo>())
+                        if (Site.BuiltNow(spot)) snapshot.Built.Add(spot.Id);
                 }
                 snapshot.Areas = AreaMover.SavedLayout();
+                if (Plugin.Enabled.Value) snapshot.Plans = FloorPlan.ForRaid();
             }
             catch (Exception e) { Plugin.Log.LogError("Couldn't take the hideout's rooms and layout for a raid: " + e); }
-            Plugin.Log.LogInfo($"Hideout for a raid: {snapshot.Built.Count} room(s) built, {snapshot.Areas.Count} area(s) moved.");
+            Plugin.Log.LogInfo($"Hideout for a raid: {snapshot.Built.Count} room(s) built, {snapshot.Areas.Count} area(s) moved, " +
+                               $"{snapshot.Plans?.Count ?? 0} floor plan(s), {(snapshot.Plans != null && snapshot.Plans.TryGetValue(FloorPlan.HideoutKey, out RoomPlan through) ? through.Doors.Count : 0)} doorway(s) through the hideout's walls.");
             return JsonConvert.SerializeObject(snapshot);
         }
 
@@ -81,7 +68,7 @@ namespace HideoutExtensions
                     Plugin.Log.LogWarning("No hideout in this raid's scene to build the rooms into.");
                     return;
                 }
-                bool rooms = !Plugin.Enabled.Value || Extensions.SetUpRaidCopy(style, snapshot.Built);
+                bool rooms = !Plugin.Enabled.Value || Extensions.SetUpRaidCopy(style, snapshot.Built, snapshot.Plans);
                 int moved = AreaMover.PlaceRaidCopy(style, snapshot.Areas);
                 Physics.SyncTransforms();
                 Plugin.Log.LogInfo($"The raid's copy of the hideout: {(rooms ? Extensions.RoomList.Count + " room(s) put in" : "no rooms (see above)")}, {moved} area(s) moved.");

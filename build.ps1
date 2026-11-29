@@ -1,6 +1,7 @@
 param(
     [string] $SPTPath = 'F:\SPT',
-    [switch] $NoInstall
+    [switch] $NoInstall,
+    [switch] $SkipTests
 )
 
 $ErrorActionPreference = 'Stop'
@@ -28,6 +29,8 @@ $dotnet = if (Test-Path $userDotnet) { $userDotnet } else { 'dotnet' }
 if ($LASTEXITCODE -ne 0) { throw 'Client build failed.' }
 & $dotnet build $server -c Release "-p:SPTPath=$SPTPath" --nologo
 if ($LASTEXITCODE -ne 0) { throw 'Server build failed.' }
+# The offline tests (Tests\run_tests.ps1): nothing's packed or installed if any fail.
+if (-not $SkipTests) { & (Join-Path $root 'Tests\run_tests.ps1') -SPTPath $SPTPath }
 
 $clientDll = Join-Path $root "Client\bin\Release\$name.dll"
 $clientXml = Join-Path $root "Client\bin\Release\$name.xml"

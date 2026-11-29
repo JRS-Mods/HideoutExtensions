@@ -1,5 +1,39 @@
 # Changelog
 
+## 1.4.0
+
+Needs SPT 4.1.x (made on 4.1.6). Install over 1.3.0; your rooms and the places you moved areas to carry over. Nothing changed on the server.
+
+<!-- floor plan showcase video goes here -->
+
+### Added
+
+- **Floor plan mode: lay out your built rooms yourself.** Open it from the new button at the top right of the overview (or F7, setting *Floor plan > Open key*):
+  - Drag a **wall**, **door**, **arch** or **opening** from the panel onto a room. Walls snap to the grid and run floor to ceiling, and a wall you drag moves with the mouse.
+  - Drag a piece to move it, or click it for its handles: arrows move it, the end handles stretch it (an opening too). R turns it (or flips which way a door swings), Delete takes it out, and a wall can be swapped for an arch and back.
+  - The arches between rooms are pieces too: fill one with a wall, put a door in it, or take it out to make two rooms one big room.
+  - **Doors and openings go in any wall, the hideout's own included.** Put a door from a room into the middle of the shooting range, or between two of the hideout's own rooms. The wall is cut for real, and anything standing in the doorway is moved out of the way. Your rooms' own doors can be taken out as well.
+  - **Knock walls through.** Click any wall and press Delete: the wall between two rooms opens up, and the hideout's walls open as far as they can without touching the structure. Pillars, corners and the rock behind the bunker's outer walls stay.
+  - Ctrl for fine steps, Ctrl+Z to undo, Enter when you're done. It's free and builds instantly.
+  - **Every room has to stay reachable.** If a change would shut a room off from the rest of the hideout, it says so and won't save it until there's a way in again.
+  - **Your floor plan goes into Tushonka: Hideout Last Stand too**: your walls, doors and openings, and the doorways you've cut through the hideout's walls. In co-op everyone gets the host's.
+  - Your plan is kept per profile (`BepInEx/config/jrs.hideoutextensions.plan.<profile id>.json`), and the navmesh follows it, so anything that walks your rooms (the K9 Companion dog, say) finds its way round your walls and through your doors.
+
+### Fixed
+
+- **The rooms' lights shone from chest height, not the ceiling.** The lamps are copies of the shooting range's, whose light sits more than a metre under the fitting to reach down from the range's high ceiling. Under a room's 3 m ceiling that put the light at chest height. Each lamp's light now sits just under its fitting.
+- **Stutters in the main menu before you'd been into the hideout.** Until the hideout had been on screen once, the mod searched every object the game had loaded for the hideout's screen and its icons, every second or two. The game now hands the screen over when it shows the hideout, and nothing is searched before then.
+- **Memory leaked every time the rooms were laid out again** (every floor plan change, every build), and two pictures leaked on every hideout load.
+- **Switching profiles could leave the last profile's lamps hanging** where its moved areas had stood.
+- A room that failed to set up no longer leaves its doorway changes behind in the hideout.
+- **Moved areas went back to the game's spot after a restart.** Where you'd put them was saved, but it was only put back for a few seconds after the hideout loaded. The game loads the hideout behind the main menu, long before you go in, so the moment had passed. Moved areas are now put back whenever they're ready, and an area waiting on a room that isn't built yet moves in once you build it.
+- **Things standing in a doorway are no longer sliced in half.** Only the hideout's structure (walls, the overview's roof, room shells) is cut for a doorway now. A crate, tyre or barrel standing right in the opening is hidden whole, and one that only touches its edge is left alone.
+- **Saving can't leave a broken file.** The area layout and floor plans are written to a temporary file first and then swapped in, so quitting mid-save can't wipe them. A file that can't be read is kept as `.bad` instead of being saved over.
+- **Quitting the game with floor plan mode open keeps your changes** (as long as every room can still be reached), the same as leaving the hideout does.
+- Switching profiles puts the last profile's moved areas back before the new profile's layout is loaded.
+- Right-clicking to cancel in floor plan mode no longer picks up the area whose icon happens to be under the mouse.
+- **For modders:** an `opening` (or a `link`) in a spot file now really takes `width`, `height` and `"open": true`. The server dropped them before, so only rooms added with `AddRaidRoom` had them.
+
 ## 1.3.0
 
 Needs SPT 4.1.x (made on 4.1.6). Install over 1.2.0; your rooms and the places you moved areas to carry over. Nothing changed on the server.

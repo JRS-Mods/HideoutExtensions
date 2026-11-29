@@ -1,4 +1,8 @@
+using System;
+using System.Linq;
+using System.Reflection;
 using Comfort.Common;
+using HarmonyLib;
 using EFT;
 using EFT.Hideout;
 using UnityEngine;
@@ -31,18 +35,93 @@ namespace HideoutExtensions
             }
         }
 
+        /// <summary>The camera the game shows the hideout with (its overview's, or your eyes'), or null.</summary>
+        internal static Camera Camera
+        {
+            get
+            {
+                Camera camera = null;
+                try { camera = EFT.CameraControl.CameraManager.Instance.Camera; } catch (System.Exception) { }
+                // Compared the engine's way: a camera that's been destroyed is null too.
+                return camera != null ? camera : Camera.main;
+            }
+        }
+
+        /// <summary>The playing profile's id, or null before there is one.</summary>
+        internal static string ProfileId()
+        {
+            try { return TarkovApplication.Exist(out TarkovApplication app) ? app.Session?.Profile?.Id : null; }
+            catch (System.Exception) { return null; }
+        }
+
+        /// <summary>One of the mod's files for the playing profile, in BepInEx/config: jrs.hideoutextensions.&lt;what&gt;.&lt;profile id&gt;.json.</summary>
+        internal static string ProfileFile(string what, string profileId) =>
+            System.IO.Path.Combine(BepInEx.Paths.ConfigPath, $"jrs.hideoutextensions.{what}.{profileId}.json");
+
+        // The hideout's screen and its player's owner, handed over by the game when it shows the hideout (the hook below).
+        // Searching every loaded object for them every second or two, until you first went into the hideout, was a
+        // stutter in the main menu; before the screen has been shown there's nothing to find anyway.
         private static HideoutScreenRear screen;
+        private static HideoutPlayerOwner owner;
+        private static bool hooked;
         private static float nextScreen;
 
-        /// <summary>The hideout is on screen: its overview, or walking round it. The screen is found once and kept.</summary>
+        internal static void Patch(Harmony harmony)
+        {
+            MethodInfo show = AccessTools.GetDeclaredMethods(typeof(HideoutScreenRear))
+                .FirstOrDefault(m => m.Name == "Show" && m.GetParameters().Length >= 2 && m.GetParameters()[1].ParameterType == typeof(HideoutPlayerOwner))
+                ?? throw new MissingMethodException(nameof(HideoutScreenRear), "Show(AreaData[], HideoutPlayerOwner, ...)");
+            harmony.Patch(show, prefix: new HarmonyMethod(typeof(HideoutScene), nameof(Showing)));
+            hooked = true;
+        }
+
+        private static void Showing(HideoutScreenRear __instance, HideoutPlayerOwner playerOwner)
+        {
+            screen = __instance;
+            if (playerOwner != null) owner = playerOwner;
+        }
+
+        /// <summary>The hideout's screen, once the game has shown it (kept, switched off or not), or null.</summary>
+        internal static HideoutScreenRear Screen
+        {
+            get
+            {
+                // Without the hook (the game changed): the old slow look.
+                if (screen == null && !hooked && !InRaid && Time.unscaledTime >= nextScreen) { nextScreen = Time.unscaledTime + 2; screen = UnityEngine.Object.FindObjectOfType<HideoutScreenRear>(true); }
+                return screen;
+            }
+        }
+
+        /// <summary>The hideout player's owner (overview or first person), once the hideout's been shown, or null.</summary>
+        internal static HideoutPlayerOwner Owner
+        {
+            get
+            {
+                if (owner == null && !hooked && !InRaid && Time.unscaledTime >= nextScreen) { nextScreen = Time.unscaledTime + 2; owner = UnityEngine.Object.FindObjectOfType<HideoutPlayerOwner>(); }
+                return owner;
+            }
+        }
+
+        /// <summary>The hideout's player (you, walking about), or null.</summary>
+        internal static HideoutPlayer Player
+        {
+            get
+            {
+                HideoutPlayerOwner o = Owner;
+                if (o == null) return null;
+                try { return o.HideoutPlayer; } catch (System.Exception) { return null; }
+            }
+        }
+
+        /// <summary>The hideout is on screen: its overview, or walking round it.</summary>
         internal static bool Shown
         {
             get
             {
                 if (InRaid) return false;
                 if (Singleton<GameWorld>.Instantiated && Singleton<GameWorld>.Instance is HideoutGameWorld world && world.MainPlayer != null && world.MainPlayer.gameObject.activeInHierarchy) return true;
-                if (screen == null && Time.unscaledTime >= nextScreen) { nextScreen = Time.unscaledTime + 2; screen = Object.FindObjectOfType<HideoutScreenRear>(true); }
-                return screen != null && screen.isActiveAndEnabled;
+                HideoutScreenRear shown = Screen;
+                return shown != null && shown.isActiveAndEnabled;
             }
         }
     }

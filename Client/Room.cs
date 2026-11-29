@@ -31,7 +31,7 @@ namespace HideoutExtensions
         public static Vector3 Size(SpotInfo spot) => new Vector3(spot.Room.Max[0] - spot.Room.Min[0], spot.Room.Height, spot.Room.Max[1] - spot.Room.Min[1]);
 
         /// <summary>The room's walls, floor, ceiling and lamps, into <paramref name="shell"/> (at the room's corner, unturned).</summary>
-        public static void Build(SpotInfo spot, SceneParts parts, Transform shell, IList<Doorway> doorways)
+        public static void Build(SpotInfo spot, SceneParts parts, Transform shell, IList<Doorway> doorways, RoomPlan plan = null)
         {
             Vector3 size = Size(spot);
             float w = size.x, h = size.y, d = size.z;
@@ -70,9 +70,24 @@ namespace HideoutExtensions
             Surface(shell, "Ceiling", look.Ceiling, new[] { new Vector3(0, h, 0), new Vector3(w, h, 0), new Vector3(w, h, d), new Vector3(0, h, d) },
                     Vector3.down, p => new Vector2(p.x, p.z) * look.CeilingUv, Color.white, ShadowCastingMode.TwoSided);
             foreach (Side wall in walls) Wall(shell, look, parts, wall, h);
-            foreach (PillarWallInfo pillars in spot.Room.PillarWalls ?? new List<PillarWallInfo>())
-                PillarWall(shell, look, parts, shell.InverseTransformPoint(new Vector3(pillars.From[0], spot.Room.Floor, pillars.From[1])),
-                           shell.InverseTransformPoint(new Vector3(pillars.To[0], spot.Room.Floor, pillars.To[1])), h);
+            // The arches as the spot has them, or as the floor plan has made them: a wall (with its doors), or gone.
+            var arches = spot.Room.PillarWalls ?? new List<PillarWallInfo>();
+            for (int i = 0; i < arches.Count; i++)
+            {
+                Vector3 a = shell.InverseTransformPoint(new Vector3(arches[i].From[0], spot.Room.Floor, arches[i].From[1]));
+                Vector3 b = shell.InverseTransformPoint(new Vector3(arches[i].To[0], spot.Room.Floor, arches[i].To[1]));
+                string mode = plan?.Arch(i) ?? FloorPlan.ArchKeep;
+                if (mode == FloorPlan.ArchKeep) PillarWall(shell, look, parts, a, b, h);
+                else if (mode == FloorPlan.ArchWall) SolidWall(shell, look, parts, "Arch wall", a, b, PillarDepth, h, PlanDoors(plan, "a:" + i, shell, spot));
+            }
+            if (plan != null)
+                foreach (PlanWall wall in plan.Walls)
+                {
+                    Vector3 a = shell.InverseTransformPoint(new Vector3(wall.X0, spot.Room.Floor, wall.Z0)), b = shell.InverseTransformPoint(new Vector3(wall.X1, spot.Room.Floor, wall.Z1));
+                    // Named with the piece's id, so floor plan mode can hide it while a copy of it is carried.
+                    if (wall.IsArch) PillarWall(shell, look, parts, a, b, h, " #" + wall.Id);
+                    else SolidWall(shell, look, parts, "Plan wall #" + wall.Id, a, b, FloorPlan.WallThickness, h, PlanDoors(plan, "w:" + wall.Id, shell, spot));
+                }
 
             Blocks(spot, look, parts, shell);
             Props(spot, shell);
@@ -80,7 +95,7 @@ namespace HideoutExtensions
             Box(shell, parts, "Floor collider", new Vector3(w / 2, -SlabCollider / 2, d / 2), new Vector3(w + 2 * Gap, SlabCollider, d + 2 * Gap));
             Box(shell, parts, "Ceiling collider", new Vector3(w / 2, h + SlabCollider / 2, d / 2), new Vector3(w + 2 * Gap, SlabCollider, d + 2 * Gap));
 
-            Lamps(spot, parts, shell, size);
+            Lamps(spot, parts, shell, size, plan);
         }
 
         // Spread evenly over the whole floor: rows running the same way as any pillar walls (so none crosses a beam), a few metres
@@ -89,7 +104,7 @@ namespace HideoutExtensions
         private const float RowEvery = 5, LampEvery = 4.5f;
         private const int MostLamps = 24;
 
-        private static void Lamps(SpotInfo spot, SceneParts parts, Transform shell, Vector3 size)
+        private static void Lamps(SpotInfo spot, SceneParts parts, Transform shell, Vector3 size, RoomPlan plan = null)
         {
             if (spot.Room.Lamps <= 0) return;
             var walls = (spot.Room.PillarWalls ?? new List<PillarWallInfo>())
@@ -113,15 +128,36 @@ namespace HideoutExtensions
             while (rows.Count * each < spot.Room.Lamps) each++;
             while (rows.Count * each > MostLamps && each > 1) each--;
 
+            var spots = new List<Vector3>();
             foreach (float row in rows)
                 for (int i = 0; i < each; i++)
                 {
                     float place = along * (i + .5f) / each;
-                    Vector3 at = shell.TransformPoint(alongX ? new Vector3(place, 0, row) : new Vector3(row, 0, place));
-                    Transform tube = parts.Tube(shell, at, alongX ? 90 : 0, size.y), bulb = parts.Bulb(shell, at, size.y);
-                    if (tube == null && bulb == null) Bulb(shell, at + Vector3.up * (size.y - .35f));
-                    else Lighting.Add(tube, bulb, Lighting.Fill(shell, at + Vector3.up * (size.y - .5f)));
+                    spots.Add(shell.TransformPoint(alongX ? new Vector3(place, 0, row) : new Vector3(row, 0, place)));
                 }
+
+            // With a floor plan: no lamp in a wall (moved off it), and every part of the room walled off from the rest gets one.
+            if (plan != null)
+            {
+                var grid = new PlanGrid(spot, plan);
+                var steps = new[] { new Vector2(.5f, 0), new Vector2(-.5f, 0), new Vector2(0, .5f), new Vector2(0, -.5f), new Vector2(.8f, 0), new Vector2(-.8f, 0), new Vector2(0, .8f), new Vector2(0, -.8f) };
+                for (int i = 0; i < spots.Count; i++)
+                {
+                    var p = new Vector2(spots[i].x, spots[i].z);
+                    if (!grid.Blocked(p, .35f)) continue;
+                    foreach (Vector2 step in steps)
+                        if (!grid.Blocked(p + step, .35f)) { spots[i] += new Vector3(step.x, 0, step.y); break; }
+                }
+                foreach (PlanGrid.Region dark in grid.Regions(spots.Select(s => new Vector2(s.x, s.z))).Where(r => !r.Reached && r.Area >= 1))
+                    spots.Add(new Vector3(dark.Middle.x, spot.Room.Floor, dark.Middle.y));
+            }
+
+            foreach (Vector3 at in spots)
+            {
+                Transform tube = parts.Tube(shell, at, alongX ? 90 : 0, size.y), bulb = parts.Bulb(shell, at, size.y);
+                if (tube == null && bulb == null) Bulb(shell, at + Vector3.up * (size.y - .35f));
+                else Lighting.Add(tube, bulb, Lighting.Fill(shell, at + Vector3.up * (size.y - .5f)));
+            }
         }
 
         // Plain concrete blocks the spot asks for (over parts of the hideout's model that poke into the room).
@@ -198,9 +234,9 @@ namespace HideoutExtensions
 
         // The pillar wall across the room behind the emergency wall, as its model has it (measured from Basement_Room):
         // a beam under the ceiling on pillars, open between them; a pillar at each end, and one in the middle of a long span.
-        private const float PillarDepth = .42f, BeamBottom = 2.49f, EndPillar = .98f, MiddlePillar = 1.63f, MiddleOver = 9;
+        internal const float PillarDepth = .42f; private const float BeamBottom = 2.49f, EndPillar = .98f, MiddlePillar = 1.63f, MiddleOver = 9;
 
-        private static void PillarWall(Transform shell, SceneParts.Look look, SceneParts parts, Vector3 a, Vector3 b, float h)
+        internal static void PillarWall(Transform shell, SceneParts.Look look, SceneParts parts, Vector3 a, Vector3 b, float h, string tag = "")
         {
             bool alongX = Mathf.Abs(b.x - a.x) >= Mathf.Abs(b.z - a.z);
             float from = alongX ? Mathf.Min(a.x, b.x) : Mathf.Min(a.z, b.z), to = alongX ? Mathf.Max(a.x, b.x) : Mathf.Max(a.z, b.z);
@@ -209,12 +245,55 @@ namespace HideoutExtensions
             {
                 Vector3 lo = alongX ? new Vector3(t0, y0, across - PillarDepth / 2) : new Vector3(across - PillarDepth / 2, y0, t0);
                 Vector3 hi = alongX ? new Vector3(t1, y1, across + PillarDepth / 2) : new Vector3(across + PillarDepth / 2, y1, t1);
-                Block(shell, look, parts, name, lo, hi);
+                Block(shell, look, parts, name + tag, lo, hi);
             }
             Part("Beam", from, to, bottom, h);
-            Part("Pillar", from, from + EndPillar, 0, bottom);
-            Part("Pillar", to - EndPillar, to, 0, bottom);
-            if (to - from > MiddleOver) Part("Pillar", (from + to - MiddlePillar) / 2, (from + to + MiddlePillar) / 2, 0, bottom);
+            foreach (var (p0, p1) in Pillars(from, to)) Part("Pillar", p0, p1, 0, bottom);
+        }
+
+        /// <summary>Where an arch's pillars stand along it.</summary>
+        internal static IEnumerable<(float from, float to)> Pillars(float from, float to)
+        {
+            yield return (from, from + EndPillar);
+            yield return (to - EndPillar, to);
+            if (to - from > MiddleOver) yield return ((from + to - MiddlePillar) / 2, (from + to + MiddlePillar) / 2);
+        }
+
+        // A floor plan's doors in one wall, in the room's own space.
+        private static List<(Vector3 centre, float width, float height)> PlanDoors(RoomPlan plan, string host, Transform shell, SpotInfo spot) =>
+            plan == null ? new List<(Vector3, float, float)>() :
+            plan.Doors.Where(d => d.Host == host).Select(d => (shell.InverseTransformPoint(new Vector3(d.X, spot.Room.Floor, d.Z)), d.W, d.H)).ToList();
+
+        /// <summary>
+        /// A solid wall from a to b (floor points, along x or z), floor to ceiling, with a gap and a lintel at each door. Its
+        /// top shows from the overview, so the plan reads as lines from above.
+        /// </summary>
+        internal static void SolidWall(Transform shell, SceneParts.Look look, SceneParts parts, string name, Vector3 a, Vector3 b, float thickness, float h,
+                                       IList<(Vector3 centre, float width, float height)> doors)
+        {
+            bool alongX = Mathf.Abs(b.x - a.x) >= Mathf.Abs(b.z - a.z);
+            float from = alongX ? Mathf.Min(a.x, b.x) : Mathf.Min(a.z, b.z), to = alongX ? Mathf.Max(a.x, b.x) : Mathf.Max(a.z, b.z);
+            float across = alongX ? a.z : a.x;
+            void Part(float t0, float t1, float y0, float y1)
+            {
+                if (t1 - t0 < .01f || y1 - y0 < .01f) return;
+                Vector3 lo = alongX ? new Vector3(t0, y0, across - thickness / 2) : new Vector3(across - thickness / 2, y0, t0);
+                Vector3 hi = alongX ? new Vector3(t1, y1, across + thickness / 2) : new Vector3(across + thickness / 2, y1, t1);
+                Block(shell, look, parts, name, lo, hi);
+                if (y1 >= h - .001f)
+                    Surface(shell, name + " top", look.Wall, new[] { new Vector3(lo.x, h, lo.z), new Vector3(lo.x, h, hi.z), new Vector3(hi.x, h, hi.z), new Vector3(hi.x, h, lo.z) },
+                            Vector3.up, p => new Vector2(p.x, p.z) * look.WallUv, Color.white, ShadowCastingMode.Off);
+            }
+            float t = from;
+            foreach (var door in doors.Select(d => (centre: alongX ? d.centre.x : d.centre.z, d.width, d.height)).OrderBy(d => d.centre))
+            {
+                float g0 = Mathf.Max(t, door.centre - door.width / 2), g1 = Mathf.Min(to, door.centre + door.width / 2);
+                if (g1 <= g0) continue;
+                Part(t, g0, 0, h);
+                Part(g0, g1, Mathf.Min(door.height, h - .1f), h);
+                t = g1;
+            }
+            Part(t, to, 0, h);
         }
 
         // An upright concrete box from lo to hi: its sides, and its underside if it's off the floor, solid. One-sided like

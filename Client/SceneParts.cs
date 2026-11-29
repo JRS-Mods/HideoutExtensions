@@ -18,11 +18,9 @@ namespace HideoutExtensions
     /// </summary>
     internal sealed class SceneParts
     {
-        /// <summary>A set of surfaces for a room, and how densely each is tiled (texture repeats per metre).</summary>
         /// <summary>The settings of a surface bullets hit, kept apart from the object they came from (the game swaps its walls).</summary>
         internal sealed class BulletSurface
         {
-            private readonly EFT.Ballistics.BallisticCollider sample;
             public readonly int Layer;
             private readonly int presetId;
             private readonly EFT.NetworkPackets.EHitType hitType;
@@ -52,6 +50,7 @@ namespace HideoutExtensions
             }
         }
 
+        /// <summary>A set of surfaces for a room, and how densely each is tiled (texture repeats per metre).</summary>
         internal sealed class Look
         {
             public Material Wall, Floor, Ceiling;
@@ -155,9 +154,9 @@ namespace HideoutExtensions
 
             Plugin.Log.LogInfo($"Hideout parts: hall wall {Name(parts.Hideout.Wall)}, floor {Name(parts.Hideout.Floor)}, ceiling {Name(parts.Hideout.Ceiling)}; " +
                                $"basement wall {Name(parts.Basement.Wall)}, floor {Name(parts.Basement.Floor)}, ceiling {Name(parts.Basement.Ceiling)}; collider layer " +
-                               $"{LayerMask.LayerToName(parts.ColliderLayer)}, door {(parts.door != null ? Path(parts.door) : "MISSING")}, " +
-                               $"tube lamp {(parts.tube != null ? Path(parts.tube) : "missing (plain lights instead)")}, bulb lamp {(parts.bulb != null ? Path(parts.bulb) : "missing")}, " +
-                               $"door sounds {(sounds != null ? Path(sounds.transform) : "missing")}, working door {(parts.live != null ? Path(parts.live) : "missing")}, " +
+                               $"{LayerMask.LayerToName(parts.ColliderLayer)}, door {(parts.door != null ? Geometry.Path(parts.door) : "MISSING")}, " +
+                               $"tube lamp {(parts.tube != null ? Geometry.Path(parts.tube) : "missing (plain lights instead)")}, bulb lamp {(parts.bulb != null ? Geometry.Path(parts.bulb) : "missing")}, " +
+                               $"door sounds {(sounds != null ? Geometry.Path(sounds.transform) : "missing")}, working door {(parts.live != null ? Geometry.Path(parts.live) : "missing")}, " +
                                $"overview cap {(parts.Cap != null ? parts.Cap.sharedMaterial?.shader?.name : "missing")}.");
             return parts;
         }
@@ -228,7 +227,7 @@ namespace HideoutExtensions
                 Vector3 opened = Quaternion.AngleAxis(swing, axis) * (bounds.center - hinge);
                 Vector3 closed = (state == EDoorState.Open ? Quaternion.AngleAxis(-swing, axis) : Quaternion.identity) * (bounds.center - hinge);
                 opened = state == EDoorState.Open ? bounds.center - hinge : opened;
-                if (Vector3.Dot(opened - closed, Quaternion.Euler(0, facing, 0) * Vector3.forward) < 0)
+                if (Vector3.Dot(opened - closed, Geometry.Forward(facing)) < 0)
                 {
                     door.OpenAngle = door.CloseAngle - swing;
                     if (state == EDoorState.Open) door.CurrentAngle = door.OpenAngle;
@@ -254,7 +253,7 @@ namespace HideoutExtensions
         public Transform Bulb(Transform parent, Vector3 at, float ceiling) => Hang(bulb, parent, at, 0, ceiling);
 
         private static int lamps;
-        private const float LampStrength = .75f;
+        private const float LampStrength = .75f, LightUnderFitting = .15f;
 
         private static Transform Hang(Transform lamp, Transform parent, Vector3 at, float yaw, float ceiling)
         {
@@ -279,7 +278,19 @@ namespace HideoutExtensions
             holder.gameObject.SetActive(true);
             // Its top against the ceiling (the hideout's ceilings aren't all the same height, so it can't hang as it does there).
             var shown = copy.GetComponentsInChildren<MeshRenderer>().Where(r => r.name.IndexOf("SHADOW", StringComparison.Ordinal) < 0).ToArray();
-            if (shown.Length > 0) copy.position += Vector3.up * (at.y + ceiling - shown.Max(r => r.bounds.max.y));
+            if (shown.Length > 0)
+            {
+                copy.position += Vector3.up * (at.y + ceiling - shown.Max(r => r.bounds.max.y));
+                // The game's lamps shine from well below the fitting, made for the shooting range's high ceiling (the bulb's
+                // light 1.2 m under its socket, the tube's glow 1.1 m under it): under a room's 3 m ceiling that put the
+                // light at chest height. Each light goes up to just under its fitting.
+                float under = shown.Min(r => r.bounds.min.y) - LightUnderFitting;
+                foreach (Light light in copy.GetComponentsInChildren<Light>(true))
+                {
+                    Vector3 p = light.transform.position;
+                    if (p.y < under) light.transform.position = new Vector3(p.x, under, p.z);
+                }
+            }
             return holder;
         }
 
@@ -336,13 +347,5 @@ namespace HideoutExtensions
         }
 
         private static string Name(Material m) => m != null ? $"{m.name} ({m.shader?.name})" : "MISSING";
-
-        private static string Path(Transform t)
-        {
-            var names = new List<string>();
-            for (; t != null; t = t.parent) names.Add(t.name);
-            names.Reverse();
-            return string.Join("/", names);
-        }
     }
 }

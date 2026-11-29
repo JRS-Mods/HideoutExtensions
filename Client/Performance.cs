@@ -4,7 +4,6 @@ using System.Linq;
 using BepInEx.Configuration;
 using Comfort.Common;
 using EFT;
-using EFT.CameraControl;
 using UnityEngine;
 
 namespace HideoutExtensions
@@ -60,7 +59,7 @@ namespace HideoutExtensions
             try
             {
                 if (lights == null) Find(style);
-                Camera camera = CameraManager.Instance.Camera ?? Camera.main;
+                Camera camera = HideoutScene.Camera;
                 if (camera != null) Update(camera.transform.position);
             }
             catch (Exception e)

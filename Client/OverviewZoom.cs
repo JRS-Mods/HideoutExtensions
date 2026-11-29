@@ -84,7 +84,7 @@ namespace HideoutExtensions
             if (fogBase != null && Time.unscaledTime >= nextLook)
             {
                 nextLook = Time.unscaledTime + .5f;
-                if (owner == null) owner = UnityEngine.Object.FindObjectOfType<HideoutPlayerOwner>();
+                owner = HideoutScene.Owner;
                 away = owner == null || owner.FirstPersonMode;
             }
             List<HideoutCamera> gone = null;

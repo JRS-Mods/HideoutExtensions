@@ -5,9 +5,9 @@
     <AssemblyName>HideoutExtensions.Server</AssemblyName>
     <Authors>JRS</Authors>
     <Company>JRS</Company>
-    <Copyright>Copyright © 2026 JRS</Copyright>
+    <Copyright>Copyright Â© 2026 JRS</Copyright>
     <RootNamespace>HideoutExtensions.Server</RootNamespace>
-    <Version>1.3.0</Version>
+    <Version>1.4.1</Version>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>

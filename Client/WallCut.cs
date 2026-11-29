@@ -38,6 +38,61 @@ namespace HideoutExtensions
 
         private sealed class Swap { public MeshFilter Filter; public MeshCollider Collider; public Mesh Original, Cut; }
 
+        // Only structure is cut: walls, the overview cap, room shells (all far bigger than this). Anything smaller standing
+        // in a doorway is a prop (crates, tyres, barrels...): cutting those left them sliced in half along the doorway's
+        // sides, so a prop that really stands in the doorway is hidden whole instead, and one that only touches its edge
+        // is left as it is.
+        private const float StructureSize = 5f, EdgeSlack = .12f;
+        private static readonly List<(Renderer r, bool was)> hiddenRenderers = new List<(Renderer, bool)>();
+        private static readonly List<(Collider c, bool was)> hiddenColliders = new List<(Collider, bool)>();
+
+        private static bool IsStructure(Bounds b) => Mathf.Max(b.size.x, b.size.z) >= StructureSize;
+
+        private static bool IsGroup(string name) =>
+            name.StartsWith("level", StringComparison.Ordinal) || name == "highlight_transform" || name == "immediate_enable" ||
+            name == "light_levels" || name == "Floor" || name == "Wall" || name.StartsWith("garbage", StringComparison.Ordinal) ||
+            name.StartsWith("module_", StringComparison.Ordinal);
+
+        // Mesh bounds of everything under t, switched off or not (Renderer.bounds is empty on switched-off parts).
+        private static Bounds? MeshBounds(Transform t)
+        {
+            Bounds? all = null;
+            foreach (MeshFilter f in t.GetComponentsInChildren<MeshFilter>(true))
+                if (f.sharedMesh != null) { Bounds b = WorldBounds(f.sharedMesh.bounds, f.transform.localToWorldMatrix); if (all == null) all = b; else { Bounds a = all.Value; a.Encapsulate(b); all = a; } }
+            foreach (MeshCollider c in t.GetComponentsInChildren<MeshCollider>(true))
+                if (c.sharedMesh != null) { Bounds b = WorldBounds(c.sharedMesh.bounds, c.transform.localToWorldMatrix); if (all == null) all = b; else { Bounds a = all.Value; a.Encapsulate(b); all = a; } }
+            return all;
+        }
+
+        // The whole prop a part belongs to: the biggest ancestor that's still prop-sized and not one of an area's groups.
+        private static Transform PropOf(Transform part)
+        {
+            Transform thing = part;
+            for (Transform up = part.parent; up != null && up.parent != null && !IsGroup(up.name); up = up.parent)
+            {
+                Bounds? b = MeshBounds(up);
+                if (b == null || IsStructure(b.Value)) break;
+                thing = up;
+            }
+            return thing;
+        }
+
+        // The doorway's box less a little round its sides and top, as a world box.
+        private static Bounds Inner(Hole hole)
+        {
+            var half = new Vector3(Mathf.Max(.01f, hole.Half.x - EdgeSlack), Mathf.Max(.01f, hole.Half.y - EdgeSlack), hole.Half.z);
+            var bounds = new Bounds(hole.Centre, Vector3.zero);
+            for (int i = 0; i < 8; i++)
+                bounds.Encapsulate(hole.Centre + hole.Rotation * Vector3.Scale(half, Geometry.Corner(i)));
+            return bounds;
+        }
+
+        private static void Hide(Transform prop)
+        {
+            foreach (Renderer r in prop.GetComponentsInChildren<Renderer>(true)) { hiddenRenderers.Add((r, r.enabled)); r.enabled = false; }
+            foreach (Collider c in prop.GetComponentsInChildren<Collider>(true)) { hiddenColliders.Add((c, c.enabled)); c.enabled = false; }
+        }
+
         /// <summary>The box through the wall between doorway sides <paramref name="a"/> (facing out of its wall) and <paramref name="b"/>.</summary>
         public static Hole Box(string name, Vector3 a, float facing, Vector3 b, float width, float height)
         {
@@ -49,7 +104,7 @@ namespace HideoutExtensions
             hole.ToBox = Matrix4x4.TRS(centre, turn, Vector3.one).inverse;
             var bounds = new Bounds(centre, Vector3.zero);
             for (int i = 0; i < 8; i++)
-                bounds.Encapsulate(centre + turn * Vector3.Scale(hole.Half, new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1)));
+                bounds.Encapsulate(centre + turn * Vector3.Scale(hole.Half, Geometry.Corner(i)));
             hole.World = bounds;
             return hole;
         }
@@ -73,7 +128,7 @@ namespace HideoutExtensions
         /// </summary>
         public static HashSet<string> Apply(Scene scene, Transform skip, IList<Hole> holes)
         {
-            string key = string.Join("|", holes.Select(h => $"{h.Name}@{h.Centre}"));
+            string key = string.Join("|", holes.Select(h => $"{h.Name}@{h.Centre.ToString("F3")}/{h.Half.ToString("F3")}/{h.Rotation.ToString("F4")}"));
             if (key == applied && swaps.All(s => (s.Filter != null || s.Collider != null) && s.Cut != null)) return new HashSet<string>(appliedOpen);
             var left = holes.ToList();
             while (true)
@@ -107,6 +162,8 @@ namespace HideoutExtensions
                     return false;
                 }
                 var targets = new Dictionary<Component, List<Hole>>();
+                var props = new HashSet<Transform>();
+                var doorways = holes.Select(Inner).ToList();
                 var looked = new List<string>();
                 foreach (GameObject top in scene.GetRootGameObjects())
                     foreach (Component part in top.GetComponentsInChildren<MeshFilter>(true).Where(f => f.sharedMesh != null && f.TryGetComponent(out MeshRenderer _)).Cast<Component>()
@@ -117,9 +174,14 @@ namespace HideoutExtensions
                         Bounds bounds = WorldBounds(mesh.bounds, part.transform.localToWorldMatrix);
                         var list = holes.Where(h => bounds.Intersects(h.World)).ToList();
                         if (list.Count == 0) continue;
-                        targets[part] = list;
                         partsLookedAt.Add(part.GetInstanceID());
-                        looked.Add(Path(part.transform));
+                        if (!IsStructure(bounds))
+                        {
+                            if (!IsDecor(part.transform) && doorways.Any(b => b.Intersects(bounds))) props.Add(PropOf(part.transform));
+                            continue;
+                        }
+                        targets[part] = list;
+                        looked.Add(Geometry.Path(part.transform));
                     }
 
                 var opened = new Dictionary<Hole, (bool seen, bool solid)>();
@@ -154,6 +216,10 @@ namespace HideoutExtensions
                     return hole.Name;
                 }
 
+                foreach (Transform prop in props) Hide(prop);
+                if (props.Count > 0)
+                    Plugin.Log.LogInfo($"Hidden while their doorways are open (they stand in them): {string.Join(", ", props.Select(p => Geometry.Path(p)))}.");
+
                 // Still blocked for you (something the cut can't open, like a box collider): not that room's. What you've
                 // put there yourself doesn't count: you can move it, and it's said so you know to.
                 int player = LayerMask.NameToLayer("Player");
@@ -169,12 +235,12 @@ namespace HideoutExtensions
                                               $"{string.Join(", ", decor.Select(c => c.transform.name).Distinct())}.");
                     var blocking = inIt.Where(c => !IsDecor(c.transform)).ToList();
                     if (blocking.Count == 0) continue;
-                    Plugin.Log.LogWarning($"'{hole.Name}': its doorway is still blocked by {string.Join(", ", blocking.Select(c => $"{c.GetType().Name} {Path(c.transform)}"))}; its doors teleport instead.");
+                    Plugin.Log.LogWarning($"'{hole.Name}': its doorway is still blocked by {string.Join(", ", blocking.Select(c => $"{c.GetType().Name} {Geometry.Path(c.transform)}"))}; its doors teleport instead.");
                     Restore();
                     return hole.Name;
                 }
                 Plugin.Log.LogInfo($"Doorways cut through the hideout's walls ({string.Join(", ", holes.Select(h => h.Name).Distinct())}): " +
-                                   string.Join(", ", swaps.Select(s => (s.Collider != null ? "collider " : "") + Path((s.Filter as Component ?? s.Collider).transform)
+                                   string.Join(", ", swaps.Select(s => (s.Collider != null ? "collider " : "") + Geometry.Path((s.Filter as Component ?? s.Collider).transform)
                                                                        + ((s.Filter as Component ?? s.Collider).gameObject.activeInHierarchy ? "" : " (not shown yet)"))) + ".");
                 return null;
             }
@@ -224,6 +290,10 @@ namespace HideoutExtensions
                 if (swap.Cut != null) UnityEngine.Object.Destroy(swap.Cut);
             }
             swaps.Clear();
+            foreach (var (r, was) in hiddenRenderers) if (r != null) r.enabled = was;
+            foreach (var (c, was) in hiddenColliders) if (c != null) c.enabled = was;
+            hiddenRenderers.Clear();
+            hiddenColliders.Clear();
             applied = null;
         }
 
@@ -238,16 +308,8 @@ namespace HideoutExtensions
         {
             var bounds = new Bounds(toWorld.MultiplyPoint3x4(local.center), Vector3.zero);
             for (int i = 0; i < 8; i++)
-                bounds.Encapsulate(toWorld.MultiplyPoint3x4(local.center + Vector3.Scale(local.extents, new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1))));
+                bounds.Encapsulate(toWorld.MultiplyPoint3x4(local.center + Vector3.Scale(local.extents, Geometry.Corner(i))));
             return bounds;
-        }
-
-        private static string Path(Transform t)
-        {
-            var names = new List<string>();
-            for (; t != null; t = t.parent) names.Add(t.name);
-            names.Reverse();
-            return string.Join("/", names);
         }
 
         /// <summary>A mesh as read back from the graphics card: its raw vertex streams, layout, indices and submeshes.</summary>
@@ -446,7 +508,7 @@ namespace HideoutExtensions
                         switch (a.format)
                         {
                             case VertexAttributeFormat.Float32: into[d] = BitConverter.ToSingle(bytes, at + d * 4); break;
-                            case VertexAttributeFormat.Float16: into[d] = Mathf.HalfToFloat(BitConverter.ToUInt16(bytes, at + d * 2)); break;
+                            case VertexAttributeFormat.Float16: into[d] = FromHalf(BitConverter.ToUInt16(bytes, at + d * 2)); break;
                             case VertexAttributeFormat.UNorm8: into[d] = bytes[at + d] / 255f; break;
                             case VertexAttributeFormat.SNorm8: into[d] = Mathf.Max((sbyte)bytes[at + d] / 127f, -1); break;
                             case VertexAttributeFormat.UNorm16: into[d] = BitConverter.ToUInt16(bytes, at + d * 2) / 65535f; break;
@@ -467,7 +529,7 @@ namespace HideoutExtensions
                         switch (a.format)
                         {
                             case VertexAttributeFormat.Float32: Write(bytes, at + d * 4, BitConverter.GetBytes(x)); break;
-                            case VertexAttributeFormat.Float16: Write(bytes, at + d * 2, BitConverter.GetBytes(Mathf.FloatToHalf(x))); break;
+                            case VertexAttributeFormat.Float16: Write(bytes, at + d * 2, BitConverter.GetBytes(ToHalf(x))); break;
                             case VertexAttributeFormat.UNorm8: bytes[at + d] = (byte)Mathf.RoundToInt(Mathf.Clamp01(x) * 255); break;
                             case VertexAttributeFormat.SNorm8: bytes[at + d] = (byte)(sbyte)Mathf.RoundToInt(Mathf.Clamp(x, -1, 1) * 127); break;
                             case VertexAttributeFormat.UNorm16: Write(bytes, at + d * 2, BitConverter.GetBytes((ushort)Mathf.RoundToInt(Mathf.Clamp01(x) * 65535))); break;
@@ -477,6 +539,14 @@ namespace HideoutExtensions
                 }
 
                 private static void Write(byte[] into, int at, byte[] value) => Buffer.BlockCopy(value, 0, into, at, value.Length);
+
+                // Unity's half-float conversions are engine calls: kept out of Decode and Encode, so those run (and are
+                // tested) without the engine when a mesh has no half floats.
+                [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+                private static float FromHalf(ushort half) => Mathf.HalfToFloat(half);
+
+                [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+                private static ushort ToHalf(float value) => Mathf.FloatToHalf(value);
 
                 public Mesh Build(string name)
                 {

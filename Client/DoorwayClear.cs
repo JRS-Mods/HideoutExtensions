@@ -34,14 +34,26 @@ namespace HideoutExtensions
             Restore();
             if (doors.Count == 0) return;
             int split = 0;
+            foreach (BoxCollider box in Zones(scene))
+                foreach (var door in doors)
+                    if (Clear(box, door.at, door.facing, door.width, door.height)) { split++; break; }
+            if (split > 0) Plugin.Log.LogInfo($"Doorways: {split} area prompt zone(s) split round the doors.");
+        }
+
+        // The areas' prompt zones (trigger boxes with an interaction, under an area), found once per hideout: looking through
+        // the whole scene on every layout made each change in floor plan mode slower. Looked for again if one's gone.
+        private static readonly List<BoxCollider> zones = new List<BoxCollider>();
+        private static int zonesScene = -1;
+
+        private static List<BoxCollider> Zones(Scene scene)
+        {
+            if (zonesScene == scene.handle && zones.TrueForAll(b => b != null)) return zones;
+            zones.Clear();
+            zonesScene = scene.handle;
             foreach (GameObject top in scene.GetRootGameObjects())
                 foreach (BoxCollider box in top.GetComponentsInChildren<BoxCollider>(true))
-                {
-                    if (!box.isTrigger || box.GetComponent<InteractableObject>() == null || box.GetComponentInParent<HideoutArea>(true) == null) continue;
-                    foreach (var door in doors)
-                        if (Clear(box, door.at, door.facing, door.width, door.height)) { split++; break; }
-                }
-            if (split > 0) Plugin.Log.LogInfo($"Doorways: {split} area prompt zone(s) split round the doors.");
+                    if (box.isTrigger && box.GetComponent<InteractableObject>() != null && box.GetComponentInParent<HideoutArea>(true) != null) zones.Add(box);
+            return zones;
         }
 
         // The doorway in the box's own space; if they meet, the box is cut along whichever of its sideways axes keeps most.
@@ -86,7 +98,7 @@ namespace HideoutExtensions
                 }
             }
             cuts.Add(cut);
-            Plugin.Log.LogInfo($"Doorways: {Path(t)} split round the door at {at} ({pieces.Count} part(s) kept).");
+            Plugin.Log.LogInfo($"Doorways: {Geometry.Path(t)} split round the door at {at} ({pieces.Count} part(s) kept).");
             return true;
         }
 
@@ -103,13 +115,6 @@ namespace HideoutExtensions
         }
 
         /// <summary>The hideout is gone: nothing to put back.</summary>
-        public static void Forget() => cuts.Clear();
-
-        private static string Path(Transform t)
-        {
-            string path = t.name;
-            for (Transform p = t.parent; p != null; p = p.parent) path = p.name + "/" + path;
-            return path;
-        }
+        public static void Forget() { cuts.Clear(); zones.Clear(); zonesScene = -1; }
     }
 }

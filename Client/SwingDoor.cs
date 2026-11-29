@@ -70,7 +70,7 @@ namespace HideoutExtensions
             Vector3 min = Vector3.positiveInfinity, max = Vector3.negativeInfinity;
             for (int i = 0; i < 8; i++)
             {
-                Vector3 corner = world.center + Vector3.Scale(world.extents, new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1));
+                Vector3 corner = world.center + Vector3.Scale(world.extents, Geometry.Corner(i));
                 Vector3 local = go.transform.InverseTransformPoint(corner);
                 min = Vector3.Min(min, local); max = Vector3.Max(max, local);
             }

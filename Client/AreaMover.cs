@@ -50,8 +50,7 @@ namespace HideoutExtensions
         private static readonly Dictionary<HideoutArea, Home> homes = new Dictionary<HideoutArea, Home>();
         private static string file, profileId;
         private static GameObject style;
-        private static float nextOwner, settleUntil;
-        private static HideoutPlayerOwner owner;
+        private static float settleUntil;
 
         private static readonly List<MovableThing> things = new List<MovableThing>();
         // The lamps hung where a moved area used to stand.
@@ -86,21 +85,27 @@ namespace HideoutExtensions
         // The layout of the profile that's playing, read when its hideout loads (and again if it's another profile's).
         private static bool LoadLayout()
         {
-            string id = null;
-            try { if (TarkovApplication.Exist(out TarkovApplication app)) id = app.Session?.Profile?.Id; }
-            catch (Exception) { }
+            string id = HideoutScene.ProfileId();
             if (string.IsNullOrEmpty(id)) return false;
             if (id == profileId) return true;
+            // Areas the last profile moved go back where the game has them before this one's are put out.
+            if (profileId != null && style != null)
+            {
+                foreach (HideoutArea area in Areas())
+                    if (Key(area) != null && area != moving && layout.ContainsKey(Key(area))) Pose(area, HomeOf(area), new Placement());
+                // Their lamps go at the next look: with every lamp hung it stopped looking, so a profile that has moved
+                // nothing kept the last one's lamps over the areas now home.
+                lampsDone = false; vacateEvery = 2; nextVacate = 0;
+                reposed.Clear();
+            }
             profileId = id;
             layout.Clear();
-            file = Path.Combine(BepInEx.Paths.ConfigPath, $"jrs.hideoutextensions.layout.{id}.json");
-            try
-            {
-                if (File.Exists(file))
-                    foreach (var entry in JsonConvert.DeserializeObject<Dictionary<string, Placement>>(File.ReadAllText(file)) ?? new Dictionary<string, Placement>())
-                        layout[entry.Key] = entry.Value;
-            }
-            catch (Exception e) { Plugin.Log.LogWarning($"Couldn't read {file}, so the areas stand where the game has them: {e.Message}"); }
+            file = HideoutScene.ProfileFile("layout", id);
+            var read = SaveFile.Read<Dictionary<string, Placement>>(file, "the areas stand where the game has them");
+            if (read != null)
+                foreach (var entry in read)
+                    if (entry.Value != null) layout[entry.Key] = entry.Value;
+            Plugin.Log.LogInfo($"Area layout: {layout.Count} moved area(s) for this profile{(layout.Count > 0 ? " (" + string.Join(", ", layout.Keys) + ")" : "")}.");
             return true;
         }
 
@@ -134,17 +139,24 @@ namespace HideoutExtensions
         {
             if (style == null)
             {
-                if (homes.Count > 0) { homes.Clear(); vacated.Clear(); areaList = null; Stop(); owner = null; }
+                if (homes.Count > 0) { homes.Clear(); vacated.Clear(); reposed.Clear(); areaList = null; Stop(); }
                 lampsDone = false; vacateEvery = 2;
                 if (!Enabled.Value || (style = HideoutScene.Style) == null) return;
                 if (!LoadLayout()) { style = null; return; }   // no profile yet: next time
-                settleUntil = Time.unscaledTime + 15;
             }
             try
             {
-                // The areas set themselves up a moment after the hideout loads: put the moved ones in place as they do
-                // (once the annex rooms are known, so none goes into one that isn't built).
-                if (Time.unscaledTime < settleUntil && Time.frameCount % 30 == 0 && (Extensions.Ready || Extensions.Off)) PlaceAll();
+                // Another profile logged in since the hideout loaded: its own layout.
+                if (Time.frameCount % 30 == 0 && moving == null) LoadLayout();
+                // The game loads the hideout behind the main menu, but its areas only get their data (and so their type,
+                // which is how they're saved) once you go in, which can be any time later; rooms get built, and the game
+                // may set an area back. So the moved areas are looked at all the time, not just after loading, and any not
+                // where it was put goes there (once the annex rooms are known, so none goes into one that isn't built).
+                if (Time.unscaledTime >= settleUntil && (Extensions.Ready || Extensions.Off))
+                {
+                    settleUntil = Time.unscaledTime + .5f;
+                    PlaceAll();
+                }
                 // Lamps where moved areas stood (once the rooms' parts are there to copy them from).
                 // The hideout stays loaded behind every menu, so this mustn't keep searching it: once all are lit it stops,
                 // and while some area isn't ready for lamps it looks less and less often.
@@ -156,7 +168,7 @@ namespace HideoutExtensions
                 }
                 if (thing != null) MoveThing();
                 else if (moving != null) Move();
-                else if (Enabled.Value && Input.GetMouseButtonDown(1) && Overview()) Pick();
+                else if (Enabled.Value && Input.GetMouseButtonDown(1) && !FloorPlanEditor.Editing && Overview()) Pick();
             }
             catch (Exception e)
             {
@@ -187,15 +199,41 @@ namespace HideoutExtensions
             return areaList;
         }
 
+        // Every moved area where it was put (or home while its room isn't built); one already there is left alone, so this
+        // costs next to nothing once they're all out.
         private static void PlaceAll()
         {
+            bool posed = false;
             foreach (HideoutArea area in Areas())
             {
-                if (Key(area) == null || area == moving) continue;
+                if (area == null || area == moving) continue;
+                string key = Key(area);
+                if (key == null || !layout.ContainsKey(key)) continue;
                 Home home = HomeOf(area);
-                if (Placed(area, out Placement placement)) Pose(area, home, placement);
-                else if (layout.ContainsKey(Key(area))) Pose(area, home, new Placement());   // its room isn't built: home
+                Placement placement = Placed(area, out Placement p) ? p : new Placement();   // its room isn't built: home
+                Target(home, placement, out Vector3 position, out Quaternion rotation);
+                if ((area.transform.position - position).sqrMagnitude < 1e-4f && Quaternion.Angle(area.transform.rotation, rotation) < .5f) continue;
+                Pose(area, home, placement);
+                reposed.TryGetValue(area, out int times);
+                reposed[area] = ++times;
+                if (times == 1)
+                {
+                    Plugin.Log.LogInfo($"Area layout: {key} put where it was moved to ({placement.X:0.##}, {placement.Z:0.##} m, {placement.Yaw:0}°).");
+                    posed = true;
+                }
+                else if (times == 10) Plugin.Log.LogWarning($"Area layout: something keeps putting {key} back where the game has it.");
             }
+            if (posed) LightVacated(true);
+        }
+
+        // How often each area had to be put out this visit.
+        private static readonly Dictionary<HideoutArea, int> reposed = new Dictionary<HideoutArea, int>();
+
+        private static void Target(Home home, Placement placement, out Vector3 position, out Quaternion rotation)
+        {
+            Quaternion turn = Quaternion.Euler(0, placement.Yaw, 0);
+            position = home.Pivot + new Vector3(placement.X, 0, placement.Z) + turn * (home.Position - home.Pivot);
+            rotation = turn * home.Rotation;
         }
 
         private static Home HomeOf(HideoutArea area)
@@ -220,18 +258,12 @@ namespace HideoutExtensions
         {
             var saved = new Dictionary<string, Placement>();
             if (!Enabled.Value) return saved;
-            string id = null;
-            try { if (TarkovApplication.Exist(out TarkovApplication app)) id = app.Session?.Profile?.Id; }
-            catch (Exception) { }
+            string id = HideoutScene.ProfileId();
             if (string.IsNullOrEmpty(id)) return saved;
-            string path = Path.Combine(BepInEx.Paths.ConfigPath, $"jrs.hideoutextensions.layout.{id}.json");
-            try
-            {
-                if (File.Exists(path))
-                    foreach (var entry in JsonConvert.DeserializeObject<Dictionary<string, Placement>>(File.ReadAllText(path)) ?? new Dictionary<string, Placement>())
-                        if (entry.Value != null) saved[entry.Key] = entry.Value;
-            }
-            catch (Exception e) { Plugin.Log.LogWarning($"Couldn't read {path} for the raid's copy of the hideout: {e.Message}"); }
+            var read = SaveFile.Read<Dictionary<string, Placement>>(HideoutScene.ProfileFile("layout", id), "the raid's copy of the hideout has the game's layout");
+            if (read != null)
+                foreach (var entry in read)
+                    if (entry.Value != null) saved[entry.Key] = entry.Value;
             return saved;
         }
 
@@ -286,8 +318,8 @@ namespace HideoutExtensions
         // The area turned about the point under its icon, and that point moved by the placement.
         private static void Pose(HideoutArea area, Home home, Placement placement)
         {
-            Quaternion turn = Quaternion.Euler(0, placement.Yaw, 0);
-            area.transform.SetPositionAndRotation(home.Pivot + new Vector3(placement.X, 0, placement.Z) + turn * (home.Position - home.Pivot), turn * home.Rotation);
+            Target(home, placement, out Vector3 at, out Quaternion facing);
+            area.transform.SetPositionAndRotation(at, facing);
             // Its room lights stay lighting the room (or go along, as the config says).
             foreach (var (group, position, rotation) in home.Lights)
                 if (group != null)
@@ -316,13 +348,11 @@ namespace HideoutExtensions
 
         // The hideout's overview is on screen: not walking about, and not a menu in front (the hideout stays loaded
         // behind every menu, its player in overview mode).
-        private static HideoutScreenRear rear;
-        private static float nextRear;
-        private static bool Overview()
+        internal static bool Overview()
         {
-            if (owner == null && Time.unscaledTime >= nextOwner) { nextOwner = Time.unscaledTime + 1; owner = UnityEngine.Object.FindObjectOfType<HideoutPlayerOwner>(); }
+            HideoutPlayerOwner owner = HideoutScene.Owner;
             if (owner == null || owner.FirstPersonMode) return false;
-            if (rear == null && Time.unscaledTime >= nextRear) { nextRear = Time.unscaledTime + 1; rear = UnityEngine.Object.FindObjectOfType<HideoutScreenRear>(true); }
+            HideoutScreenRear rear = HideoutScene.Screen;
             return rear != null && rear.isActiveAndEnabled;
         }
 
@@ -362,8 +392,7 @@ namespace HideoutExtensions
             AreaIcon icon = hits.Select(h => h.gameObject != null ? h.gameObject.GetComponentInParent<AreaIcon>() : null).FirstOrDefault(i => i != null && i.Data != null);
             // Not an icon: single things are moved in decor mode.
             if (icon == null) return;
-            HideoutArea area = style.scene.GetRootGameObjects().SelectMany(r => r.GetComponentsInChildren<HideoutArea>(true))
-                .FirstOrDefault(a => a.Data != null && a.Data.Template.Type == icon.Data.Template.Type);
+            HideoutArea area = Areas().FirstOrDefault(a => a != null && a.Data != null && a.Data.Template.Type == icon.Data.Template.Type);
             if (area == null) return;
             string key = Key(area);
             if (Fixed.Value.Split(',').Select(s => s.Trim()).Contains(key, StringComparer.OrdinalIgnoreCase))
@@ -424,9 +453,7 @@ namespace HideoutExtensions
             }
 
             // Where the mouse points on the hideout's floor.
-            Camera camera = null;
-            try { camera = EFT.CameraControl.CameraManager.Instance.Camera; } catch (Exception) { }
-            if (camera == null) camera = Camera.main;
+            Camera camera = HideoutScene.Camera;
             if (camera == null) return;
             Ray ray = MouseRay(camera);
             var floor = new Plane(Vector3.up, new Vector3(0, home.Pivot.y, 0));
@@ -452,7 +479,7 @@ namespace HideoutExtensions
 
         // The game can draw the 3D view at a lower resolution than the window (camera pixelRect 1120x584 in a 1904x993 window),
         // so ScreenPointToRay with window pixels points far off. Go through the viewport like OverviewIcons does.
-        private static Ray MouseRay(Camera camera)
+        internal static Ray MouseRay(Camera camera)
         {
             Vector3 mouse = Input.mousePosition;
             return camera.ViewportPointToRay(new Vector3(mouse.x / Screen.width, mouse.y / Screen.height, 0));
@@ -471,9 +498,7 @@ namespace HideoutExtensions
                 Stop();
                 return;
             }
-            Camera camera = null;
-            try { camera = EFT.CameraControl.CameraManager.Instance.Camera; } catch (Exception) { }
-            if (camera == null) camera = Camera.main;
+            Camera camera = HideoutScene.Camera;
             if (camera == null) return;
             Ray ray = MouseRay(camera);
             if (!new Plane(Vector3.up, thingFrom).Raycast(ray, out float distance)) return;
@@ -568,7 +593,7 @@ namespace HideoutExtensions
                 if (b.size.x > 12 || b.size.z > 12) continue;   // paint or decals over a whole room
                 for (int i = 0; i < 8; i++)
                 {
-                    Vector3 local = root.InverseTransformPoint(b.center + Vector3.Scale(b.extents, new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1)));
+                    Vector3 local = root.InverseTransformPoint(b.center + Vector3.Scale(b.extents, Geometry.Corner(i)));
                     min = Vector3.Min(min, local); max = Vector3.Max(max, local);
                 }
                 any = true;
@@ -602,42 +627,16 @@ namespace HideoutExtensions
         private static void Save()
         {
             if (file == null) return;
-            try { File.WriteAllText(file, JsonConvert.SerializeObject(layout, Formatting.Indented)); }
-            catch (Exception e) { Plugin.Log.LogWarning($"Couldn't save {file}: {e.Message}"); }
+            SaveFile.Write(file, JsonConvert.SerializeObject(layout, Formatting.Indented));
         }
 
         // A see-through screen over the game while an area's being moved, so its clicks don't select or open anything,
         // and what the keys do.
         private static void Block(AreaIcon icon, string name)
         {
-            blocker = new GameObject("Hideout extensions area mover", typeof(RectTransform));
-            var canvas = blocker.AddComponent<Canvas>();
-            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            canvas.sortingOrder = 30;
-            var scaler = blocker.AddComponent<CanvasScaler>();
-            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1920, 1080);
-            scaler.matchWidthOrHeight = .5f;
-            blocker.AddComponent<GraphicRaycaster>();
-            var screen = new GameObject("Screen", typeof(RectTransform)).GetComponent<RectTransform>();
-            screen.SetParent(blocker.transform, false);
-            screen.anchorMin = Vector2.zero; screen.anchorMax = Vector2.one; screen.offsetMin = screen.offsetMax = Vector2.zero;
-            screen.gameObject.AddComponent<Image>().color = new Color(0, 0, 0, .001f);
-            // A dark band behind the keys, so they read over the hideout and its icons.
-            var band = new GameObject("Hint backing", typeof(RectTransform)).GetComponent<RectTransform>();
-            band.SetParent(blocker.transform, false);
-            band.anchorMin = new Vector2(.5f, 1); band.anchorMax = new Vector2(.5f, 1); band.pivot = new Vector2(.5f, 1);
-            band.anchoredPosition = new Vector2(0, -82); band.sizeDelta = new Vector2(1380, 96);
-            var shade = band.gameObject.AddComponent<Image>();
-            shade.color = new Color(0, 0, 0, .72f); shade.raycastTarget = false;
-            var text = new GameObject("Hint", typeof(RectTransform)).GetComponent<RectTransform>();
-            text.SetParent(blocker.transform, false);
-            text.anchorMin = new Vector2(.5f, 1); text.anchorMax = new Vector2(.5f, 1); text.pivot = new Vector2(.5f, 1);
-            text.anchoredPosition = new Vector2(0, -88); text.sizeDelta = new Vector2(1340, 86);
-            hint = text.gameObject.AddComponent<TextMeshProUGUI>();
+            blocker = Ui.Overlay("Hideout extensions area mover", 30);
+            hint = Ui.Hint(blocker.transform);
             if (icon != null && icon._currentAreaLevel != null) hint.font = icon._currentAreaLevel.font;
-            hint.fontSize = 19; hint.enableWordWrapping = true; hint.alignment = TextAlignmentOptions.Center; hint.raycastTarget = false;
-            hint.color = new Color(.85f, .83f, .78f);
             hint.text = $"<b>MOVING {name.ToUpperInvariant()}</b>\nClick: put down · R: turn (Shift+R: 15°) · Right-click: cancel · Backspace: the game's spot";
         }
 

@@ -148,6 +148,11 @@ public sealed class Opening
     [JsonPropertyName("position")] public double[] Position { get; set; } = new double[3];
     /// <summary>Degrees about vertical, pointing into the room it's reached from.</summary>
     [JsonPropertyName("facing")] public double Facing { get; set; }
+    /// <summary>The doorway's size in metres (0 = an ordinary door's).</summary>
+    [JsonPropertyName("width")] public double Width { get; set; }
+    [JsonPropertyName("height")] public double Height { get; set; }
+    /// <summary>A bare opening, with no door in it.</summary>
+    [JsonPropertyName("open")] public bool Open { get; set; }
 }
 
 public sealed class Cost
@@ -247,6 +252,7 @@ public sealed class SpotCatalog(ModHelper mods, JsonUtil json, TemplateTable tem
         if (spot.After != null && !MongoId.IsValidMongoId(spot.After)) return $"after '{spot.After}' isn't a spot id";
         if (spot.BuildSeconds < 0) return "buildSeconds is negative";
         if (spot.Door != null && (spot.Door.Width < 0 || spot.Door.Height < 0)) return "door width and height can't be negative";
+        if (spot.Opening != null && (spot.Opening.Width < 0 || spot.Opening.Height < 0)) return "opening width and height can't be negative";
         if (spot.Room.Props?.Any(p => string.IsNullOrWhiteSpace(p.Path) || (p.Position?.Length != 3 && p.Move?.Length != 3)) == true) return "every prop needs a path, and a position or a move (x, y, z)";
         if (spot.MoreDoors.Any(d => d.Door?.Position?.Length != 3 || d.Inside?.Position?.Length != 3)) return "every one of moreDoors needs a door and an inside, each with a position (x, y, z)";
         if (spot.Links.Any(l => l.Position?.Length != 3 || !MongoId.IsValidMongoId(l.From))) return "every link needs a position (x, y, z) and the id of the other room";

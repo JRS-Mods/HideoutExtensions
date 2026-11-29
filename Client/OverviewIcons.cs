@@ -19,7 +19,8 @@ namespace HideoutExtensions
     internal static class OverviewIcons
     {
         private static Canvas canvas;
-        private static Sprite plain, selected;
+        private static Sprite plain, selected, ownPlain, ownSelected;
+        private static bool pictured;
         private static AreaIcon sample;
         private static float iconSize = 64, nextSize;
         private static Site open;
@@ -29,7 +30,7 @@ namespace HideoutExtensions
         private static AreaScreenSubstrate areaScreen;
         private static readonly Dictionary<Site, Icon> icons = new Dictionary<Site, Icon>();
         private static Panel panel;
-        private static float nextText, nextCreate, nextOwner;
+        private static float nextText, nextCreate;
         private static AreaIcon[] areaIcons = new AreaIcon[0];
 
         private sealed class Icon { public RectTransform Rect; public Image Image; public TextMeshProUGUI Label; }
@@ -47,16 +48,13 @@ namespace HideoutExtensions
             if (canvas == null)
             {
                 icons.Clear(); panel = null;
-                if (Time.unscaledTime < nextCreate) return;
+                // The game makes its own icons when it first shows the hideout's screen: nothing to copy before that.
+                if (HideoutScene.Screen == null || Time.unscaledTime < nextCreate) return;
                 nextCreate = Time.unscaledTime + 2;
                 if (!Create(root)) return;
             }
-            if ((owner == null || screen == null) && Time.unscaledTime >= nextOwner)
-            {
-                nextOwner = Time.unscaledTime + 1;
-                if (owner == null) owner = UnityEngine.Object.FindObjectOfType<HideoutPlayerOwner>();
-                if (screen == null) screen = UnityEngine.Object.FindObjectOfType<HideoutScreenRear>(true);
-            }
+            owner = HideoutScene.Owner;
+            screen = HideoutScene.Screen;
             // The hideout stays loaded behind the main menu and the other screens: only its own screen counts.
             bool overview = owner != null && !owner.FirstPersonMode && screen != null && screen.isActiveAndEnabled && !screen.FirstPerson
                             && (areaScreen == null || !areaScreen.isActiveAndEnabled);
@@ -65,9 +63,7 @@ namespace HideoutExtensions
             // The camera the game places its own icons with, and the same sum: where the point is in the camera's view, times the
             // window's size. WorldToScreenPoint works in the camera's own pixels, which aren't the window's while the game renders
             // at another resolution and upscales, so the icons drifted away from their rooms as the view moved.
-            Camera camera = null;
-            try { camera = EFT.CameraControl.CameraManager.Instance.Camera; } catch (Exception) { }
-            if (camera == null) camera = Camera.main;
+            Camera camera = HideoutScene.Camera;
             if (camera == null) return;
             if (Time.unscaledTime >= nextSize) { nextSize = Time.unscaledTime + .5f; Measure(); }
             bool text = Time.unscaledTime >= nextText;
@@ -103,8 +99,10 @@ namespace HideoutExtensions
             sample = areaIcons.FirstOrDefault(i => i._backgroundImage != null);
             if (sample == null) return false;   // the overview's own icons aren't made yet
             font = sample._currentAreaLevel != null ? sample._currentAreaLevel.font : null;
-            plain = Picture("build_icon.png") ?? sample._defaultSprite ?? sample._backgroundImage.sprite;
-            selected = Picture("build_icon_selected.png");
+            // The pictures are read once: each hideout load made two new textures that were never freed.
+            if (!pictured) { pictured = true; ownPlain = Picture("build_icon.png"); ownSelected = Picture("build_icon_selected.png"); }
+            plain = ownPlain != null ? ownPlain : sample._defaultSprite ?? sample._backgroundImage.sprite;
+            selected = ownSelected;
             areaScreen = UnityEngine.Object.FindObjectOfType<AreaScreenSubstrate>(true);
             var go = new GameObject("Hideout extensions overview", typeof(RectTransform));
             go.transform.SetParent(root, false);
@@ -119,12 +117,9 @@ namespace HideoutExtensions
 
         private static Sprite Picture(string file)
         {
-            string path = System.IO.Path.Combine(Plugin.Folder, file);
-            if (!System.IO.File.Exists(path)) { Plugin.Log.LogWarning($"No {path}; the overview icon uses the game's own."); return null; }
-            var texture = new Texture2D(2, 2, TextureFormat.RGBA32, true) { name = file };
-            if (!ImageConversion.LoadImage(texture, System.IO.File.ReadAllBytes(path))) return null;
-            texture.wrapMode = TextureWrapMode.Clamp;
-            return Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height), new Vector2(.5f, .5f), 100);
+            Sprite sprite = Ui.Picture(file);
+            if (sprite == null) Plugin.Log.LogWarning($"No {file} in {Plugin.Folder}; the overview icon uses the game's own.");
+            return sprite;
         }
 
         // How big the hexagons of the hideout's own area icons are on screen: the overview's icons only (an area's own screen has

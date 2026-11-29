@@ -15,7 +15,7 @@ namespace HideoutExtensions
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string Id = "jrs.hideoutextensions";
-        public const string Version = "1.3.0";
+        public const string Version = "1.4.1";
         internal static ManualLogSource Log;
         internal static ConfigEntry<bool> Enabled;
         internal static string Folder;
@@ -31,6 +31,7 @@ namespace HideoutExtensions
             Performance.Bind(Config);
             AreaMover.Bind(Config);
             OverviewZoom.Bind(Config);
+            FloorPlanEditor.Bind(Config);
             harmony = new Harmony(Id);
             try { Interaction.Patch(harmony); ready = true; }
             catch (Exception e) { Logger.LogError("The interaction prompt couldn't be set up, so room extensions are off this session: " + e); }
@@ -38,6 +39,8 @@ namespace HideoutExtensions
             catch (Exception e) { Logger.LogWarning("The hideout's customization can't be followed as it happens, so it's looked at every second instead: " + e.Message); }
             try { OverviewZoom.Patch(harmony); }
             catch (Exception e) { Logger.LogError("The overview's zoom couldn't be extended: " + e); }
+            try { HideoutScene.Patch(harmony); }
+            catch (Exception e) { Logger.LogWarning("The hideout's screen can't be hooked, so it's looked for every couple of seconds instead: " + e.Message); }
             try { Lighting.Patch(harmony); }
             catch (Exception e) { Logger.LogError("The light switch couldn't be followed, so the rooms' lamps stay as they are: " + e); }
             Logger.LogInfo($"Hideout Extensions {Version} loaded.");
@@ -49,6 +52,14 @@ namespace HideoutExtensions
             Performance.Tick();
             AreaMover.Tick();
             OverviewZoom.Tick();
+            FloorPlanEditor.Tick();
+        }
+
+        // Quitting the game with floor plan mode open keeps the plan (if every room can still be reached), as leaving the hideout does.
+        private void OnApplicationQuit()
+        {
+            try { FloorPlanEditor.Close(); }
+            catch (Exception e) { Logger.LogWarning("Saving the floor plan on quit: " + e.Message); }
         }
 
         private void OnDestroy() => harmony?.UnpatchSelf();

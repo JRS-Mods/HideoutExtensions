@@ -214,7 +214,7 @@ A new room hanging off one of the annex rooms is the easiest place to start: use
 
 **Coordinates** are in metres in the hideout's world: +x is east, +z is north, y is up, and the floor is at 0. `room.min` and `room.max` are the inside corners of the floor (x, z). Rooms next to each other stand 0.2 m apart; that gap is the wall between them. A room mustn't overlap another room or the hideout's own model. The annex's rooms are good reference points: the corridor is x 1.6 to 13.42, z 13.2 to 16.34; the south room z 16.95 to 23.25; the north room z 23.45 to 29.75.
 
-A door can also take `width` and `height` in metres, and `"open": true` makes it a bare opening with no door once built (`spots/range_extension.json` does this). `moreDoors` adds more ways through the walls into the same room (`spots/annex_3_gallery.json`), and `links` adds a doorway to another room that appears once both are built (`spots/west_annex.json`).
+A door can also take `width` and `height` in metres, and `"open": true` makes it a bare opening with no door once built (`spots/range_extension.json` does this). `moreDoors` adds more ways through the walls into the same room (`spots/annex_3_gallery.json`), and `links` adds a doorway to another room that appears once both are built (each `{ "from": id, "position": [x, y, z], "facing": degrees }`, like an `opening`).
 
 A room's `props` copies the hideout's own objects into it, each with a `path`, and either a `position` and `facing` or a `move` from the original. Their scripts are left off unless `"live": true`, which keeps a shooting range target working. `rangeMarks` paints distance marks down a range (`spots/range_extension.json`).
 
@@ -234,7 +234,7 @@ A room's `props` copies the hideout's own objects into it, each with a `path`, a
 | `door` | For a room reached through a hideout wall: the door, on the floor in the middle of the doorway, on the face of the wall you approach from. `facing` points towards where you stand. |
 | `inside` | The other side of that doorway: on the far face of the wall (or on your room's own wall). The mod cuts the doorway through everything between `door` and `inside`. |
 | `after` | Optional, with `door`: a spot that has to be built first, such as the room the door is in. |
-| `opening` | Instead of `door` and `inside`: a doorway from the room of spot `from`, which has to be built first. `position` is on the floor in the middle of the doorway, halfway through the wall between the two rooms. `facing` points into the `from` room. |
+| `opening` | Instead of `door` and `inside`: a doorway from the room of spot `from`, which has to be built first. `position` is on the floor in the middle of the doorway, halfway through the wall between the two rooms. `facing` points into the `from` room. Optional: `width` and `height` in metres, and `"open": true` for a bare opening with no door. |
 | `hideoutEdits` | Optional. Changes to the hideout's own objects once the room is built, to get them out of the way: `{ "path": "23_gym/level1/highlight_transform/Punching_bag_02", "move": [0.5, 0, 0] }` moves one (metres), `{ "path": "...", "hide": true }` hides one. |
 | `requirements` | Items and counts it costs. Roubles are `5449016a4bdc2d6f028b456f`. Money is taken from a stack; other items are taken whole. |
 | `buildSeconds` | How long it takes to build. |
@@ -317,7 +317,7 @@ K9 Companion uses this for its kennel: the kennel's paw icon on the overview pic
 
 ### The hideout as a raid map
 
-A mod that loads the hideout's scene as a raid map (Tushonka: Hideout Last Stand does) can have the player's rooms and layout in it:
+A mod that loads the hideout's scene as a raid map (Tushonka: Hideout Under Siege does) can have the player's rooms and layout in it:
 
 ```csharp
 // In the raid, as the map loads, before you build anything that depends on the floor (a navmesh, say):

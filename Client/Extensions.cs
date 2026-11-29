@@ -36,7 +36,7 @@ namespace HideoutExtensions
         private static GameObject root, fixtures;
         private static Transform styleRoot;
         private static SceneParts parts;
-        private static float nextLook, lookEvery = 2, nextState, refetchAt, nextWalker, nextWallLook;
+        private static float nextLook, lookEvery = 2, nextState, refetchAt, nextWallLook;
         // What rooms are made of, searched for once per hideout (the search goes through the whole scene).
         private static GameObject partsFrom;
         private static SceneParts foundParts;
@@ -48,7 +48,7 @@ namespace HideoutExtensions
         internal static HashSet<string> RaidBuilt;
         internal static bool InRaidCopy => RaidBuilt != null;
 
-        private sealed class Reply { [JsonProperty("ready")] public bool Ready { get; set; } [JsonProperty("spots")] public List<SpotInfo> Spots { get; set; } }
+        internal sealed class Reply { [JsonProperty("ready")] public bool Ready { get; set; } [JsonProperty("spots")] public List<SpotInfo> Spots { get; set; } }
 
         /// <summary>
         /// Every frame. Switched off (<paramref name="enabled"/> false), nothing new is set up, and what's built stays until
@@ -86,7 +86,7 @@ namespace HideoutExtensions
             // Only the teleporting doorways (walls that couldn't be cut) need to know where you are.
             if (passages.Count > 0 && !InRaidCopy)
             {
-                if (walker == null && Time.unscaledTime >= nextWalker) { nextWalker = Time.unscaledTime + 1; walker = UnityEngine.Object.FindObjectOfType<HideoutPlayer>(); }
+                if (walker == null) walker = HideoutScene.Player;
                 if (walker != null) foreach (Passage passage in passages) if (passage.Through(walker)) break;
             }
             if (!InRaidCopy)
@@ -143,6 +143,24 @@ namespace HideoutExtensions
         internal static void RefetchSoon() => refetchAt = Time.unscaledTime + 2;
 
         internal static Site Find(string id) => sites.FirstOrDefault(s => s.Spot.Id == id);
+
+        /// <summary>The built rooms of this visit.</summary>
+        internal static List<SpotInfo> BuiltSpots => sites.Where(s => s.Phase == Site.State.Built && s.Room != null).Select(s => s.Spot).ToList();
+
+        /// <summary>Each built room's doorways in its outline, as last laid out (the floor plan's reach check starts from them).</summary>
+        internal static readonly Dictionary<string, List<Doorway>> RoomDoorways = new Dictionary<string, List<Doorway>>();
+
+        /// <summary>The floor plan changed: lay the rooms out again.</summary>
+        internal static void Replan() { if (root != null) Layout(); }
+
+        /// <summary>While floor plan mode is open: each change only builds the rooms again; the navmesh waits for Done.</summary>
+        internal static bool PlanEditing;
+
+        internal static Transform RootTransform => root != null ? root.transform : null;
+
+        // A floor plan's doors that stand in the wall between two built rooms: (the room whose plan has it, the door).
+        private static List<(Site site, PlanDoor door)> SharedPlanDoors(List<Site> built) =>
+            built.SelectMany(s => FloorPlan.DoorsOf(s.Spot.Id).Where(d => d.Other != null && built.Any(o => o.Spot.Id == d.Other)).Select(d => (s, d))).ToList();
         // The spots are in from the server and laid out for this visit.
         internal static bool Ready => root != null;
         internal const string RootName = "Hideout extensions";
@@ -166,12 +184,7 @@ namespace HideoutExtensions
             return true;
         }
 
-        /// <summary>
-        /// The hideout's scene loaded as another mod's raid map: the rooms <paramref name="built"/> lists, with their doors and
-        /// lamps, and none of what's only for the hideout itself (build prompts, the overview's icons and cap, the rooms' own
-        /// navmesh: the raid makes its own). True if the rooms are in.
-        /// </summary>
-        /// <summary>A raid copy's own room (see <see cref="HideoutExtensionsApi.AddRaidRoom"/>), built straight away. Null if it's in.</summary>
+        /// <summary>A raid copy's own room (see <see cref="HideoutExtensionsApi.AddRaidRoom"/>), built straight away. Null if it's in, else why not.</summary>
         internal static string AddRaidRoom(SpotInfo spot)
         {
             if (!InRaidCopy || root == null) return "there's no raid copy of the hideout";
@@ -189,12 +202,18 @@ namespace HideoutExtensions
             return null;
         }
 
-        internal static bool SetUpRaidCopy(GameObject style, IEnumerable<string> built)
+        /// <summary>
+        /// The hideout's scene loaded as another mod's raid map: the rooms <paramref name="built"/> lists, with their doors and
+        /// lamps, and none of what's only for the hideout itself (build prompts, the overview's icons and cap, the rooms' own
+        /// navmesh: the raid makes its own). True if the rooms are in.
+        /// </summary>
+        internal static bool SetUpRaidCopy(GameObject style, IEnumerable<string> built, Dictionary<string, RoomPlan> plans = null)
         {
-            if (root != null) UnityEngine.Object.Destroy(root);
+            if (root != null) Gone(root);
             root = null;
             Clear();
             RaidBuilt = new HashSet<string>(built ?? Enumerable.Empty<string>());
+            FloorPlan.UseRaidPlans(plans);
             SetUpIn(style);
             if (root == null) RaidBuilt = null;
             return root != null;
@@ -230,7 +249,11 @@ namespace HideoutExtensions
                 failedScene = style.scene.handle;
                 Plugin.Log.LogError("Room extensions couldn't be set up this visit: " + e);
                 WallCut.Restore();
-                if (root != null) UnityEngine.Object.Destroy(root);
+                // What the half-done layout changed in the hideout goes back too: with the sites gone, nothing else would
+                // (the areas' prompt zones stayed split round doorways that aren't there, and a navmesh outlasted the scene).
+                DoorwayClear.Restore();
+                Navigation.Clear();
+                if (root != null) Gone(root);
                 root = null; sites.Clear(); RoomList.Clear();
             }
         }
@@ -242,6 +265,7 @@ namespace HideoutExtensions
             foreach (var door in doors) if (door.Value != null) doorStates[door.Key] = door.Value.DoorState == EDoorState.Open ? EDoorState.Open : EDoorState.Shut;
             doors.Clear();
             if (fixtures != null) Gone(fixtures);
+            HideoutWalls.Forget();   // the walls a pick saw are built again
             fixtures = new GameObject("Extension doors and prompts");
             fixtures.transform.SetParent(root.transform, false);
             var built = sites.Where(s => s.Phase == Site.State.Built).ToList();
@@ -252,18 +276,25 @@ namespace HideoutExtensions
 
             // Built doors through the hideout's own walls: cut for real, or else (see the log) doorways that move you through.
             var throughWalls = built.Where(s => s.Spot.Door != null && s.Spot.Inside != null).ToList();
+            // The floor plan's doors and openings through the hideout's own walls, each cut on its own like a room's.
+            List<ThroughWay> planWays = ThroughWays();
             HashSet<string> cutRooms = WallCut.Apply(root.scene, root.transform, throughWalls.SelectMany(s => Ways(s.Spot).Select(w => WallCut.Box(s.Spot.Name, Point(w.door.Position), w.door.Facing,
-                Point(w.inside.Position), w.door.Width > 0 ? w.door.Width : Room.OpeningWidth, w.door.Height > 0 ? w.door.Height : Room.OpeningHeight))).ToList());
+                Point(w.inside.Position), w.door.Width > 0 ? w.door.Width : Room.OpeningWidth, w.door.Height > 0 ? w.door.Height : Room.OpeningHeight)))
+                .Concat(planWays.Select(w => WallCut.Box(w.Name, Point(w.Door.Position), w.Door.Facing, Point(w.Inside.Position), w.Door.Width, w.Door.Height))).ToList());
+            UncutThrough.Clear();
+            foreach (ThroughWay way in planWays.Where(w => !cutRooms.Contains(w.Name))) UncutThrough.Add(way.Plan.Id);
 
             // The areas' prompt zones out of the doorways (built doors, and the build prompts where doors will be).
             try
             {
                 DoorwayClear.Apply(root.scene, sites.Where(s => (s.Phase == Site.State.Built || s.Offered) && s.Spot.Door != null)
                     .SelectMany(s => Ways(s.Spot)).Where(w => w.door != null)
-                    .Select(w => (Point(w.door.Position), w.door.Facing, w.door.Width > 0 ? w.door.Width : Room.OpeningWidth, w.door.Height > 0 ? w.door.Height : Room.OpeningHeight)).ToList());
+                    .Select(w => (Point(w.door.Position), w.door.Facing, w.door.Width > 0 ? w.door.Width : Room.OpeningWidth, w.door.Height > 0 ? w.door.Height : Room.OpeningHeight))
+                    .Concat(planWays.SelectMany(w => new[] { (Point(w.Door.Position), w.Door.Facing, w.Door.Width, w.Door.Height), (Point(w.Inside.Position), w.Inside.Facing, w.Door.Width, w.Door.Height) })).ToList());
             }
             catch (Exception e) { Plugin.Log.LogWarning("Couldn't clear the areas' prompts out of the doorways: " + e.Message); }
 
+            List<(Site site, PlanDoor door)> sharedDoors = SharedPlanDoors(built);
             foreach (Site site in built)
             {
                 bool fresh = site.Room == null;
@@ -275,8 +306,8 @@ namespace HideoutExtensions
                     site.Room = new ExtensionRoom { Spot = site.Spot, Root = frame, Size = Room.Size(site.Spot) };
                 }
                 var doorways = new List<Doorway>();
-                if (site.Spot.Opening != null) doorways.Add(new Doorway { Centre = Point(site.Spot.Opening.Position), Owner = true, Width = site.Spot.Opening.Width, Height = site.Spot.Opening.Height });
-                foreach (Site child in built.Where(c => c.Spot.Opening?.From == site.Spot.Id))
+                if (OpeningLive(site.Spot)) doorways.Add(new Doorway { Centre = Point(site.Spot.Opening.Position), Owner = true, Width = site.Spot.Opening.Width, Height = site.Spot.Opening.Height });
+                foreach (Site child in built.Where(c => c.Spot.Opening?.From == site.Spot.Id && OpeningLive(c.Spot)))
                     doorways.Add(new Doorway { Centre = Point(child.Spot.Opening.Position), Owner = false, Width = child.Spot.Opening.Width, Height = child.Spot.Opening.Height });
                 // Doorways to rooms joined on once both are built.
                 foreach (OpeningInfo link in Links(site.Spot))
@@ -284,21 +315,31 @@ namespace HideoutExtensions
                 foreach (Site other in built)
                     foreach (OpeningInfo link in Links(other.Spot))
                         if (link.From == site.Spot.Id) doorways.Add(new Doorway { Centre = Point(link.Position), Owner = false });
+                // Floor plan doors in the wall between this room and another built one (the room whose plan has it lines it).
+                foreach (var (owner, door) in sharedDoors)
+                    if (owner == site || door.Other == site.Spot.Id)
+                        doorways.Add(new Doorway { Centre = new Vector3(door.X, site.Spot.Room.Floor, door.Z), Owner = owner == site, Width = door.Width, Height = door.Height });
+                RoomDoorways[site.Spot.Id] = doorways.ToList();
                 // A cut door's side in this room's own wall (the doorway lines the gap itself).
                 foreach (Site door in throughWalls.Where(d => cutRooms.Contains(d.Spot.Name)))
-                        foreach (var way in Ways(door.Spot))
-                            foreach (DoorInfo side in new[] { way.door, way.inside })
-                                if (InWall(site.Spot, Point(side.Position))) doorways.Add(new Doorway { Centre = Point(side.Position), Owner = false, Width = way.door.Width, Height = way.door.Height });
+                    foreach (var way in Ways(door.Spot))
+                        foreach (DoorInfo side in new[] { way.door, way.inside })
+                            if (InWall(site.Spot, Point(side.Position))) doorways.Add(new Doorway { Centre = Point(side.Position), Owner = false, Width = way.door.Width, Height = way.door.Height });
+                // And a floor plan doorway through the hideout's wall that comes out in this room.
+                foreach (ThroughWay way in planWays.Where(w => cutRooms.Contains(w.Name)))
+                    foreach (DoorInfo side in new[] { way.Door, way.Inside })
+                        if (InWall(site.Spot, Point(side.Position))) doorways.Add(new Doorway { Centre = Point(side.Position), Owner = false, Width = way.Door.Width, Height = way.Door.Height });
                 // Walls, lamps and pillars are only built again when what they're built round changed (a doorway into
                 // this room, the hideout's look): another room being built leaves this one as it is.
-                string shellKey = styleVersion + "|" + string.Join(",", cutRooms.OrderBy(n => n)) + "|" + string.Join(";", doorways.Select(d => $"{d.Centre}/{d.Owner}/{d.Width}/{d.Height}"));
+                string shellKey = styleVersion + "|" + string.Join(",", cutRooms.OrderBy(n => n)) + "|" + string.Join(";", doorways.Select(d => $"{d.Centre}/{d.Owner}/{d.Width}/{d.Height}"))
+                                  + "|" + FloorPlan.Key(site.Spot.Id);
                 Transform old = site.Room.Root.Find("Shell");
                 if (old == null || !shellKeys.TryGetValue(site.Spot.Id, out string had) || had != shellKey)
                 {
                     if (old != null) Gone(old.gameObject);
                     var shell = new GameObject("Shell").transform;
                     shell.SetParent(site.Room.Root, false);
-                    Room.Build(site.Spot, parts, shell, doorways);
+                    Room.Build(site.Spot, parts, shell, doorways, FloorPlan.Editable(site.Spot) ? FloorPlan.For(site.Spot.Id) : null);
                     shellKeys[site.Spot.Id] = shellKey;
                 }
                 if (fresh)
@@ -351,18 +392,18 @@ namespace HideoutExtensions
                     parts.Door(fixtures.transform, Point(spot.Door.Position), spot.Door.Facing);
                     if (!InRaidCopy) site.Zone(fixtures.transform, Point(spot.Door.Position), spot.Door.Facing, 0, Role.Build);
                 }
-                else if (spot.Opening != null)
+                else if (spot.Opening != null && OpeningLive(spot))
                 {
                     Vector3 at = Point(spot.Opening.Position);
                     // The door stands flush in the face of the wall on the room it's reached from, as through the
                     // hideout's walls: halfway through the wall, its leaf was behind the face (all of it while the wall
                     // isn't cut yet, but for the hinges and handle).
-                    Vector3 flush = at + Quaternion.Euler(0, spot.Opening.Facing, 0) * Vector3.forward * (Room.Gap / 2);
-                    if (site.Phase == Site.State.Built && spot.Opening.Open) { }
-                    else if (site.Phase == Site.State.Built)
+                    Vector3 flush = at + Geometry.Forward(spot.Opening.Facing) * (Room.Gap / 2);
+                    if (site.Phase == Site.State.Built)
                     {
-                        // A door you open, close or breach, swinging into the room it's reached from.
-                        if (!Working(spot.Id, flush, spot.Opening.Facing))
+                        // A door you open, close or breach, swinging into the room it's reached from (a bare opening has
+                        // nothing in it but the room's own lining).
+                        if (!spot.Opening.Open && !Working(spot.Id, flush, spot.Opening.Facing))
                         {
                             Transform door = parts.Door(fixtures.transform, flush, spot.Opening.Facing);
                             if (SwingDoor.Make(door, site, spot.Id, parts, at, spot.Opening.Facing, Room.Gap) == null)
@@ -391,7 +432,7 @@ namespace HideoutExtensions
                         string key = spot.Id + "-link" + number++;
                         if (Find(link.From)?.Phase != Site.State.Built) continue;
                         Vector3 at = Point(link.Position);
-                        Vector3 flush = at + Quaternion.Euler(0, link.Facing, 0) * Vector3.forward * (Room.Gap / 2);
+                        Vector3 flush = at + Geometry.Forward(link.Facing) * (Room.Gap / 2);
                         if (Working(key, flush, link.Facing)) continue;
                         Transform door = parts.Door(fixtures.transform, flush, link.Facing);
                         if (SwingDoor.Make(door, site, key, parts, at, link.Facing, Room.Gap) != null) continue;
@@ -399,22 +440,74 @@ namespace HideoutExtensions
                         parts.Frame(fixtures.transform, flush, link.Facing);
                     }
                 }
+
+                // The floor plan's doors: a working door flush in the face of its wall on the side it swings to.
+                if (site.Phase == Site.State.Built && FloorPlan.Editable(spot))
+                    foreach (PlanDoor planned in FloorPlan.DoorsOf(spot.Id))
+                    {
+                        if (planned.Open || (planned.Other != null && Find(planned.Other)?.Phase != Site.State.Built)) continue;
+                        string key = spot.Id + "-plan-" + planned.Id;
+                        var at = new Vector3(planned.X, spot.Room.Floor, planned.Z);
+                        Vector3 flush = at + Geometry.Forward(planned.Facing) * (planned.Thickness / 2);
+                        if (Working(key, flush, planned.Facing)) continue;
+                        Transform door = parts.Door(fixtures.transform, flush, planned.Facing);
+                        if (SwingDoor.Make(door, site, key, parts, at, planned.Facing, planned.Thickness) != null) continue;
+                        Gone(door.gameObject);
+                        parts.Frame(fixtures.transform, flush, planned.Facing);
+                    }
             }
 
-            // In a raid copy, the raid makes its own navmesh, and there's no overview.
-            if (InRaidCopy) return;
+            // The floor plan's ways through the hideout's walls: an opening is just lined; a door is a working door on the side
+            // it was put on; one that couldn't be cut is a frame each side that moves you through.
+            foreach (ThroughWay way in planWays)
+            {
+                bool cut = cutRooms.Contains(way.Name);
+                if (cut)
+                {
+                    Passage.Line(fixtures.transform, parts, way.Door, way.Inside);
+                    if (way.Door.Open) continue;
+                    Vector3 a = Point(way.Door.Position), b = Point(way.Inside.Position);
+                    if (!Working(way.Key, a, way.Door.Facing))
+                    {
+                        Transform door = parts.Door(fixtures.transform, a, way.Door.Facing);
+                        if (SwingDoor.Make(door, PlanSite, way.Key, parts, (a + b) / 2, way.Door.Facing, Vector3.Distance(a, b)) == null)
+                        {
+                            Gone(door.gameObject);
+                            parts.Frame(fixtures.transform, a, way.Door.Facing);
+                        }
+                    }
+                    continue;
+                }
+                foreach (DoorInfo side in new[] { way.Door, way.Inside })
+                {
+                    parts.Frame(fixtures.transform, Point(side.Position), side.Facing);
+                    Passage.Opening(fixtures.transform, Point(side.Position), side.Facing);
+                }
+                passages.Add(new Passage(PlanSite, way.Door, way.Inside));
+                passages.Add(new Passage(PlanSite, way.Inside, way.Door));
+            }
+
+            // In a raid copy, the raid makes its own navmesh, and there's no overview. While floor plan mode is open, the rest
+            // (navmesh, the overview's reach and cap, which no plan changes but the navmesh) waits for it to close.
+            if (InRaidCopy || PlanEditing) return;
 
             // A navmesh over the built rooms, joined to the hideout's through every real doorway (the dog finds its way in).
             var ways = new List<(Vector3, float, float)>();
             foreach (Site site in throughWalls.Where(s => cutRooms.Contains(s.Spot.Name)))
-                    foreach (var way in Ways(site.Spot))
-                        ways.Add((Point(way.door.Position), way.door.Facing, Vector3.Distance(Point(way.door.Position), Point(way.inside.Position))));
-            foreach (Site site in built.Where(s => s.Spot.Opening != null))
+                foreach (var way in Ways(site.Spot))
+                    ways.Add((Point(way.door.Position), way.door.Facing, Vector3.Distance(Point(way.door.Position), Point(way.inside.Position))));
+            foreach (Site site in built.Where(s => OpeningLive(s.Spot)))
                 ways.Add((Point(site.Spot.Opening.Position), site.Spot.Opening.Facing, 0f));
             foreach (Site site in built)
                 foreach (OpeningInfo link in Links(site.Spot))
                     if (Find(link.From)?.Phase == Site.State.Built) ways.Add((Point(link.Position), link.Facing, 0f));
-            Navigation.Build(root.transform, built.Select(s => s.Spot).ToList(), ways);
+            foreach (Site site in built.Where(s => FloorPlan.Editable(s.Spot)))
+                foreach (PlanDoor planned in FloorPlan.DoorsOf(site.Spot.Id))
+                    if (planned.Other == null || Find(planned.Other)?.Phase == Site.State.Built)
+                        ways.Add((new Vector3(planned.X, site.Spot.Room.Floor, planned.Z), planned.Facing, 0f));
+            foreach (ThroughWay way in planWays.Where(w => cutRooms.Contains(w.Name)))
+                ways.Add((Point(way.Door.Position), way.Door.Facing, Vector3.Distance(Point(way.Door.Position), Point(way.Inside.Position))));
+            Navigation.Build(root.transform, built.Select(s => s.Spot).ToList(), ways, string.Join(";", built.Select(s => FloorPlan.Key(s.Spot.Id))));
 
             // Far rooms: the overview's camera can get to them, and the areas they open off stay drawn from inside them.
             try { Reach.Apply(root.scene, sites.Where(s => s.Phase == Site.State.Built || s.Offered).Select(s => s.Spot).ToList(), built.Where(s => cutRooms.Contains(s.Spot.Name) && s.Spot.Door?.Open == true).Select(s => s.Spot).ToList()); }
@@ -426,15 +519,138 @@ namespace HideoutExtensions
 
         internal static Vector3 Point(float[] p) => new Vector3(p[0], p[1], p[2]);
 
-        // Every way through the hideout's walls into a spot's room: its door, then any more it has.
-        private static IEnumerable<(DoorInfo door, DoorInfo inside)> Ways(SpotInfo spot)
+        // Every way through the hideout's walls into a spot's room (its door, then any more it has), but those taken out in its floor plan.
+        private static IEnumerable<(DoorInfo door, DoorInfo inside)> Ways(SpotInfo spot) => AllWays(spot).Where((w, i) => !Removed(spot, "way:" + i));
+
+        private static IEnumerable<(DoorInfo door, DoorInfo inside)> AllWays(SpotInfo spot)
         {
             yield return (spot.Door, spot.Inside);
             if (spot.MoreDoors == null) yield break;
             foreach (DoorPairInfo more in spot.MoreDoors) yield return (more.Door, more.Inside);
         }
 
-        private static IEnumerable<OpeningInfo> Links(SpotInfo spot) => spot.Links ?? Enumerable.Empty<OpeningInfo>();
+        private static IEnumerable<OpeningInfo> Links(SpotInfo spot) => (spot.Links ?? Enumerable.Empty<OpeningInfo>()).Where((l, i) => !Removed(spot, "link:" + i));
+
+        // The spot's doorway from the room it's reached from, unless it's built and the floor plan took it out.
+        private static bool OpeningLive(SpotInfo spot) => spot.Opening != null && !Removed(spot, "opening");
+
+        // Taken out in the floor plan (only a built room's doors can be).
+        private static bool Removed(SpotInfo spot, string key) => FloorPlan.IsRemoved(spot, key) && Find(spot.Id)?.Phase == Site.State.Built;
+
+        /// <summary>One of a built room's own doors (from its spot), taken out or not, as floor plan mode shows it.</summary>
+        internal sealed class OriginalDoor
+        {
+            public SpotInfo Owner;
+            public string Key;
+            public Vector3 Centre;
+            public float Facing, Width, Height, Depth;
+            public bool Removed;
+        }
+
+        /// <summary>The built rooms' own doors that floor plan mode can take out and put back.</summary>
+        internal static List<OriginalDoor> OriginalDoors()
+        {
+            var list = new List<OriginalDoor>();
+            foreach (Site site in sites.Where(s => s.Phase == Site.State.Built && FloorPlan.Editable(s.Spot)))
+            {
+                SpotInfo spot = site.Spot;
+                int i = 0;
+                if (spot.Door != null && spot.Inside != null)
+                    foreach (var (door, inside) in AllWays(spot))
+                    {
+                        string key = "way:" + i++;
+                        if (door?.Position == null || inside?.Position == null) continue;
+                        Vector3 a = Point(door.Position), b = Point(inside.Position);
+                        list.Add(new OriginalDoor { Owner = spot, Key = key, Centre = (a + b) / 2, Facing = door.Facing, Width = door.Width > 0 ? door.Width : Room.OpeningWidth,
+                                                    Height = door.Height > 0 ? door.Height : Room.OpeningHeight, Depth = Vector3.Distance(a, b) + .2f, Removed = FloorPlan.IsRemoved(spot, key) });
+                    }
+                if (spot.Opening != null && Find(spot.Opening.From)?.Phase == Site.State.Built)
+                    list.Add(new OriginalDoor { Owner = spot, Key = "opening", Centre = Point(spot.Opening.Position), Facing = spot.Opening.Facing,
+                                                Width = spot.Opening.Width > 0 ? spot.Opening.Width : Room.OpeningWidth, Height = spot.Opening.Height > 0 ? spot.Opening.Height : Room.OpeningHeight,
+                                                Depth = Room.Gap + .2f, Removed = FloorPlan.IsRemoved(spot, "opening") });
+                i = 0;
+                foreach (OpeningInfo link in spot.Links ?? new List<OpeningInfo>())
+                {
+                    string key = "link:" + i++;
+                    if (Find(link.From)?.Phase != Site.State.Built) continue;
+                    list.Add(new OriginalDoor { Owner = spot, Key = key, Centre = Point(link.Position), Facing = link.Facing, Width = Room.OpeningWidth, Height = Room.OpeningHeight,
+                                                Depth = Room.Gap + .2f, Removed = FloorPlan.IsRemoved(spot, key) });
+                }
+            }
+            return list;
+        }
+
+        /// <summary>
+        /// Every way between two places as laid out now: (a point on one side, the built room it's in or null for the hideout
+        /// itself, a point on the other side, its room). Doors through the hideout's walls, doorways between rooms, links,
+        /// and the floor plan's doors between rooms.
+        /// </summary>
+        internal static List<(Vector3 a, string roomA, Vector3 b, string roomB)> Connections()
+        {
+            var list = new List<(Vector3, string, Vector3, string)>();
+            var built = sites.Where(s => s.Phase == Site.State.Built).ToList();
+            string RoomOf(Vector3 p) => built.FirstOrDefault(s => s.Spot.Room?.Min != null && p.x >= s.Spot.Room.Min[0] - .35f && p.x <= s.Spot.Room.Max[0] + .35f
+                                                                   && p.z >= s.Spot.Room.Min[1] - .35f && p.z <= s.Spot.Room.Max[1] + .35f)?.Spot.Id;
+            foreach (Site site in built)
+            {
+                SpotInfo spot = site.Spot;
+                if (spot.Door != null && spot.Inside != null)
+                    foreach (var (door, inside) in Ways(spot))
+                        if (door?.Position != null && inside?.Position != null)
+                        {
+                            Vector3 a = Point(door.Position);
+                            string from = RoomOf(a);
+                            list.Add((a, from == spot.Id ? null : from, Point(inside.Position), spot.Id));
+                        }
+                if (OpeningLive(spot) && Find(spot.Opening.From)?.Phase == Site.State.Built)
+                    list.Add((Point(spot.Opening.Position), spot.Opening.From, Point(spot.Opening.Position), spot.Id));
+                foreach (OpeningInfo link in Links(spot))
+                    if (Find(link.From)?.Phase == Site.State.Built) list.Add((Point(link.Position), link.From, Point(link.Position), spot.Id));
+            }
+            foreach (var (owner, door) in SharedPlanDoors(built))
+            {
+                var at = new Vector3(door.X, owner.Spot.Room.Floor, door.Z);
+                list.Add((at, owner.Spot.Id, at, door.Other));
+            }
+            // Through the hideout's walls: from the hideout or a room, to the hideout or a room (a way between two of the
+            // hideout's own rooms joins nothing new).
+            foreach (PlanDoor door in FloorPlan.ThroughDoors)
+                list.Add((door.A, RoomOf(door.A), door.B, RoomOf(door.B)));
+            return list;
+        }
+
+        /// <summary>A floor plan way through the hideout's walls, as the room code's doors are: the side it was put on, the far side.</summary>
+        internal sealed class ThroughWay
+        {
+            public PlanDoor Plan;
+            public DoorInfo Door, Inside;
+            public string Name, Key;
+        }
+
+        /// <summary>The floor plan's ways through the hideout's walls that couldn't be cut at the last layout (they move you through).</summary>
+        internal static readonly HashSet<string> UncutThrough = new HashSet<string>();
+
+        // Who the floor plan's doors through the hideout's walls belong to (no room: they're the hideout's).
+        private static Site planSite;
+        private static Site PlanSite => planSite ?? (planSite = new Site(new SpotInfo { Id = "floorplan", Name = "Floor plan doorway" }));
+
+        internal static List<ThroughWay> ThroughWays()
+        {
+            var list = new List<ThroughWay>();
+            foreach (PlanDoor d in FloorPlan.ThroughDoors)
+            {
+                if (d.Depth < .02f) continue;
+                float w = d.W, h = d.Open ? Mathf.Min(d.Height > 0 ? d.Height : FloorPlan.OpeningTop, FloorPlan.OpeningTop) : d.H;
+                Vector3 a = d.A, b = d.B;
+                list.Add(new ThroughWay
+                {
+                    Plan = d, Name = "Floor plan " + (d.Open ? "opening " : "door ") + d.Id, Key = "plan-through-" + d.Id,
+                    Door = new DoorInfo { Position = new[] { a.x, a.y, a.z }, Facing = d.Facing, Width = w, Height = h, Open = d.Open },
+                    Inside = new DoorInfo { Position = new[] { b.x, b.y, b.z }, Facing = Mathf.Repeat(d.Facing + 180, 360), Width = w, Height = h, Open = d.Open },
+                });
+            }
+            return list;
+        }
 
         // One of the hideout's working doors in a doorway, as it was left; false if there's none to copy (or it failed).
         private static bool Working(string key, Vector3 at, float facing)
@@ -459,6 +675,14 @@ namespace HideoutExtensions
         private static void Gone(GameObject thing)
         {
             thing.SetActive(false);
+            // The rooms' own surfaces are meshes made for them ("Extension ..."), which outlive the objects showing them: every
+            // relayout (each change in floor plan mode) left the old walls' meshes behind until the next raid loaded. Meshes
+            // copied from the hideout keep the game's names and stay.
+            foreach (MeshFilter filter in thing.GetComponentsInChildren<MeshFilter>(true))
+            {
+                Mesh mesh = filter.sharedMesh;
+                if (mesh != null && mesh.name.StartsWith("Extension ", StringComparison.Ordinal)) UnityEngine.Object.Destroy(mesh);
+            }
             UnityEngine.Object.Destroy(thing);
         }
 
@@ -472,7 +696,8 @@ namespace HideoutExtensions
             return Mathf.Min(Mathf.Min(Mathf.Abs(p.x - x0), Mathf.Abs(p.x - x1)), Mathf.Min(Mathf.Abs(p.z - z0), Mathf.Abs(p.z - z1))) <= near;
         }
 
-        private static Reply Fetch()
+        /// <summary>The spots, from the server mod (null if it didn't answer).</summary>
+        internal static Reply Fetch()
         {
             string json = RequestHandler.PostJson(Route, "{}");
             if (string.IsNullOrEmpty(json)) { Plugin.Log.LogWarning("The Hideout Extensions server mod didn't answer; is it installed?"); return null; }
@@ -503,6 +728,8 @@ namespace HideoutExtensions
             WallCut.Forget();
             DoorwayClear.Forget();
             shellKeys.Clear();
+            RoomDoorways.Clear();
+            FloorPlanEditor.Close();
             Navigation.Clear();
             SwingDoor.Forget();
             HideoutEdits.Forget();
@@ -514,16 +741,17 @@ namespace HideoutExtensions
             fixtures = null; parts = null;
             failedScene = -1;
             RaidBuilt = null;
+            FloorPlan.UseRaidPlans(null);
         }
     }
 
     /// <summary>One spot in this hideout visit: its build state, its room once built, and what you can do there.</summary>
     internal sealed class Site
     {
-        internal enum State { None, Building, Built }
+        internal enum State { Unknown = -1, None, Building, Built }
 
         internal readonly SpotInfo Spot;
-        internal State Phase { get; private set; } = (State)(-1);
+        internal State Phase { get; private set; } = State.Unknown;
         internal bool WasBuilding { get; private set; }
         internal ExtensionRoom Room;
         private bool started;
@@ -537,7 +765,7 @@ namespace HideoutExtensions
         {
             State now = Current(out _);
             if (now == Phase) return false;
-            bool layout = Phase == State.Built || now == State.Built || Phase == (State)(-1);
+            bool layout = Phase == State.Built || now == State.Built || Phase == State.Unknown;
             WasBuilding = Phase == State.Building;
             Phase = now;
             return layout;
@@ -548,15 +776,29 @@ namespace HideoutExtensions
         {
             completeAt = Spot.CompleteAt;
             if (Extensions.RaidBuilt != null) return Extensions.RaidBuilt.Contains(Spot.Id) ? State.Built : State.None;
-            var records = Singleton<HideoutRepresentation>.Instantiated ? Singleton<HideoutRepresentation>.Instance.ImprovementController?._improvementDataBy : null;
-            if (records != null && records.TryGetValue(Spot.Id, out ImprovementData data))
+            ImprovementData data = Record(Spot.Id);
+            if (data != null)
             {
                 completeAt = data.CompleteTimestamp;
-                return data.Completed || (data.CompleteTimestamp > 0 && data.CompleteTimestamp <= Now) ? State.Built : State.Building;
+                return Done(data) ? State.Built : State.Building;
             }
-            if (Spot.State == "built" || (Spot.State == "building" && Spot.CompleteAt > 0 && Spot.CompleteAt <= Now)) return State.Built;
+            if (ServerSaysBuilt(Spot)) return State.Built;
             return Spot.State == "building" || started ? State.Building : State.None;
         }
+
+        /// <summary>Built, by the playing profile's own hideout (its records first: a build may have finished since the server last said).</summary>
+        internal static bool BuiltNow(SpotInfo spot) => Record(spot.Id) is ImprovementData data ? Done(data) : ServerSaysBuilt(spot);
+
+        // The hideout's own record of the spot's build, or null.
+        private static ImprovementData Record(string id)
+        {
+            var records = Singleton<HideoutRepresentation>.Instantiated ? Singleton<HideoutRepresentation>.Instance.ImprovementController?._improvementDataBy : null;
+            return records != null && records.TryGetValue(id, out ImprovementData data) ? data : null;
+        }
+
+        private static bool Done(ImprovementData data) => data.Completed || (data.CompleteTimestamp > 0 && data.CompleteTimestamp <= Now);
+
+        private static bool ServerSaysBuilt(SpotInfo spot) => spot.State == "built" || (spot.State == "building" && spot.CompleteAt > 0 && spot.CompleteAt <= Now);
 
         /// <summary>The server didn't start it after all. (Once it has, the hideout's own records say so first.)</summary>
         internal void NotStarted() => started = false;
