@@ -6,7 +6,7 @@ Needs SPT 4.1.x (made on 4.1.6). Install over 1.4.0 (client and server) and rest
 
 ### Added
 
-- **For a hideout shared between players** (Tushonka: Hideout Last Stand 1.0.1's Shared Hideout uses all of this): when the area layout or a floor plan is written by something else while the hideout's up, it's read again within a fifth of a second and the areas and rooms go where it has them, without loading the hideout again. Nothing's saved back.
+- **For a hideout shared between players** (Tushonka: Hideout Last Stand 1.0.0's Shared Hideout uses all of this): when the area layout or a floor plan is written by something else while the hideout's up, it's read again within a fifth of a second and the areas and rooms go where it has them, without loading the hideout again. Nothing's saved back.
 - **New for other mods** in `HideoutExtensionsApi`: `BeforeMove` (hold a move until it's this player's turn), `CanPutDown` (a reason an area can't go somewhere), `Moving`, `Carrying` and `ShowMove` (show another player's move as it happens), `PlacedAt`, `StandsAt` (the floor point an area stands on, even before it's been put there), `Rehome` (an area put somewhere new is at home there), `LayoutWritten` and the `AreasMoved` event.
 
 ### Changed
