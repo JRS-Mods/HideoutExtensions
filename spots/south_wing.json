@@ -75,10 +75,5 @@
       "count": 1
     }
   ],
-  "buildSeconds": 7200,
-  "unlock": {
-    "area": "EmergencyWall",
-    "level": 6,
-    "why": "Tidy up the room behind the emergency wall first (Emergency Wall level 6)"
-  }
+  "buildSeconds": 7200
 }

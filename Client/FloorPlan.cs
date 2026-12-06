@@ -92,6 +92,28 @@ namespace HideoutExtensions
         private static Dictionary<string, RoomPlan> plans = new Dictionary<string, RoomPlan>();
         private static string file, profileId;
         private static int lookedFrame = -1;
+        // The plan file as last read or written here: written by something else since (another player's plan, in a hideout
+        // shared with them), it's read again and the rooms built round it.
+        private static readonly FileStamp stamp = new FileStamp();
+
+        /// <summary>
+        /// Five times a second while the hideout's up: the plan file read again if something else has written it, and true if the
+        /// plans are different now (the rooms are to be built again). Never while the plan's being edited here.
+        /// </summary>
+        /// <summary>The hideout's gone: the plans are read again on the next visit, even for the same profile (a shared hideout's).</summary>
+        internal static void Forget() => profileId = null;
+
+        internal static bool Reread()
+        {
+            if (raidPlans != null || file == null || FloorPlanEditor.Editing || !stamp.Changed()) return false;
+            var read = SaveFile.Read<Dictionary<string, RoomPlan>>(file, "the rooms stay as they are");
+            if (read == null && System.IO.File.Exists(file)) return false;
+            var fresh = Tidy(read ?? new Dictionary<string, RoomPlan>());
+            if (JsonConvert.SerializeObject(fresh) == JsonConvert.SerializeObject(plans)) return false;
+            plans = fresh;
+            Plugin.Log.LogInfo($"Floor plan: changed by someone else; {plans.Count} room plan(s) now.");
+            return true;
+        }
 
         // A raid copy of the hideout is laid out as the snapshot it was built from has it (the host's, in co-op), never as the
         // file; the plans in the file are left as they are.
@@ -131,6 +153,7 @@ namespace HideoutExtensions
             profileId = id;
             file = HideoutScene.ProfileFile("plan", id);
             plans = Tidy(SaveFile.Read<Dictionary<string, RoomPlan>>(file, "the rooms are as built") ?? new Dictionary<string, RoomPlan>());
+            stamp.Took(file);
             Plugin.Log.LogInfo($"Floor plan: {plans.Count} room plan(s) for this profile.");
         }
 
@@ -186,6 +209,7 @@ namespace HideoutExtensions
             {
                 foreach (string empty in plans.Where(p => p.Value.Empty).Select(p => p.Key).ToList()) plans.Remove(empty);
                 SaveFile.Write(file, JsonConvert.SerializeObject(plans, Formatting.Indented));
+                stamp.Took(file);
             }
             catch (Exception e) { Plugin.Log.LogWarning($"Couldn't save {file}: {e.Message}"); }
         }

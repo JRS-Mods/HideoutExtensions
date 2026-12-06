@@ -83,6 +83,12 @@ namespace HideoutExtensions
             }
             if (!enabled) return;
             if (refetchAt > 0 && Time.unscaledTime >= refetchAt) { refetchAt = 0; Refetch(); }
+            // Someone else's floor plan (a hideout shared with them): the rooms built round it.
+            if (!InRaidCopy && Time.unscaledTime >= nextPlanLook)
+            {
+                nextPlanLook = Time.unscaledTime + .2f;
+                RereadPlans();
+            }
             // Only the teleporting doorways (walls that couldn't be cut) need to know where you are.
             if (passages.Count > 0 && !InRaidCopy)
             {
@@ -258,8 +264,17 @@ namespace HideoutExtensions
             }
         }
 
+        /// <summary>The floor plans read again if something else wrote them since (a shared hideout), and the rooms laid out to match.</summary>
+        internal static void RereadPlans()
+        {
+            if (!InRaidCopy && FloorPlan.Reread()) Layout();
+        }
+
+        /// <summary>A floor plan's just been written by something else: looked at on the next frame, not in a fifth of a second.</summary>
+        internal static void LookNow() => nextPlanLook = 0;
+
         /// <summary>Everything but the rooms' own frames (which mods may have furnished) is made again from what's built.</summary>
-        private static void Layout()
+        internal static void Layout()
         {
             passages.Clear();
             foreach (var door in doors) if (door.Value != null) doorStates[door.Key] = door.Value.DoorState == EDoorState.Open ? EDoorState.Open : EDoorState.Shut;
@@ -367,10 +382,11 @@ namespace HideoutExtensions
                         // doorway on each side, and walking into one puts you out of the other.
                         foreach (DoorInfo side in new[] { way.door, way.inside })
                         {
-                            if (cut && side == way.door)
+                            if (cut && side == way.inside)
                             {
-                                // Cut: a door you open, close or breach on the side you come from, flush in its frame
-                                // (the other side is a frame round the lined gap), swinging towards you.
+                                // Cut: a door you open, close or breach in the room's face of the wall, flush in its frame
+                                // (the side you come from is a frame round the lined gap), swinging into the room, as the
+                                // hideout's own doors do (the Emergency Wall's opens into the gym).
                                 Vector3 a = Point(way.door.Position), b = Point(way.inside.Position);
                                 if (!Working(key, Point(side.Position), side.Facing))
                                     SwingDoor.Make(parts.Door(fixtures.transform, Point(side.Position), side.Facing), site, key, parts, (a + b) / 2, side.Facing, Vector3.Distance(a, b));
@@ -401,15 +417,17 @@ namespace HideoutExtensions
                     Vector3 flush = at + Geometry.Forward(spot.Opening.Facing) * (Room.Gap / 2);
                     if (site.Phase == Site.State.Built)
                     {
-                        // A door you open, close or breach, swinging into the room it's reached from (a bare opening has
-                        // nothing in it but the room's own lining).
-                        if (!spot.Opening.Open && !Working(spot.Id, flush, spot.Opening.Facing))
+                        // A door you open, close or breach, flush in the new room's face of the wall and swinging into it
+                        // (a bare opening has nothing in it but the room's own lining).
+                        float inward = spot.Opening.Facing + 180;
+                        Vector3 inside = at - Geometry.Forward(spot.Opening.Facing) * (Room.Gap / 2);
+                        if (!spot.Opening.Open && !Working(spot.Id, inside, inward))
                         {
-                            Transform door = parts.Door(fixtures.transform, flush, spot.Opening.Facing);
-                            if (SwingDoor.Make(door, site, spot.Id, parts, at, spot.Opening.Facing, Room.Gap) == null)
+                            Transform door = parts.Door(fixtures.transform, inside, inward);
+                            if (SwingDoor.Make(door, site, spot.Id, parts, at, inward, Room.Gap) == null)
                             {
                                 Gone(door.gameObject);
-                                parts.Frame(fixtures.transform, flush, spot.Opening.Facing);
+                                parts.Frame(fixtures.transform, inside, inward);
                             }
                         }
                     }
@@ -431,13 +449,15 @@ namespace HideoutExtensions
                     {
                         string key = spot.Id + "-link" + number++;
                         if (Find(link.From)?.Phase != Site.State.Built) continue;
+                        // Into this room, as its way in from the other does.
                         Vector3 at = Point(link.Position);
-                        Vector3 flush = at + Geometry.Forward(link.Facing) * (Room.Gap / 2);
-                        if (Working(key, flush, link.Facing)) continue;
-                        Transform door = parts.Door(fixtures.transform, flush, link.Facing);
-                        if (SwingDoor.Make(door, site, key, parts, at, link.Facing, Room.Gap) != null) continue;
+                        float inward = link.Facing + 180;
+                        Vector3 flush = at - Geometry.Forward(link.Facing) * (Room.Gap / 2);
+                        if (Working(key, flush, inward)) continue;
+                        Transform door = parts.Door(fixtures.transform, flush, inward);
+                        if (SwingDoor.Make(door, site, key, parts, at, inward, Room.Gap) != null) continue;
                         Gone(door.gameObject);
-                        parts.Frame(fixtures.transform, flush, link.Facing);
+                        parts.Frame(fixtures.transform, flush, inward);
                     }
                 }
 
@@ -722,8 +742,11 @@ namespace HideoutExtensions
             catch (Exception e) { Plugin.Log.LogWarning("Couldn't ask the server for the spots' state: " + e.Message); }
         }
 
+        private static float nextPlanLook;
+
         private static void Clear()
         {
+            FloorPlan.Forget();
             styleChanged = 3;
             WallCut.Forget();
             DoorwayClear.Forget();

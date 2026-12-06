@@ -40,6 +40,33 @@ namespace HideoutExtensions.Tests
         }
 
         [Test]
+        private static void StampSeesSomethingElsesWriteOnce()
+        {
+            string path = Fresh("stamp");
+            SaveFile.Write(path, "{\"a\":1}");
+            var stamp = new FileStamp();
+            stamp.Took(path);
+            Assert.False(stamp.Changed(), "nothing's written it since");
+            // Another game's copy swapped in (as the shared hideout writes one), a moment later.
+            string other = path + ".other";
+            File.WriteAllText(other, "{\"b\":2}");
+            File.SetLastWriteTimeUtc(other, File.GetLastWriteTimeUtc(path).AddSeconds(2));
+            File.Replace(other, path, null);
+            Assert.True(stamp.Changed(), "written by something else");
+            Assert.False(stamp.Changed(), "only once: it counts as read now");
+            // Saved here: taken again, so it isn't read back.
+            SaveFile.Write(path, "{\"c\":3}");
+            stamp.Took(path);
+            Assert.False(stamp.Changed(), "this mod's own save");
+        }
+
+        [Test]
+        private static void StampWithNoFileNeverChanges()
+        {
+            Assert.False(new FileStamp().Changed(), "never taken");
+        }
+
+        [Test]
         private static void MissingFileIsNothing()
         {
             string path = Fresh("missing");

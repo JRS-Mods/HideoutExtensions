@@ -119,6 +119,8 @@ namespace HideoutExtensions
 
         private static void Open()
         {
+            // Written by someone else since it was last looked at (a shared hideout): edited as it is now, not as it was.
+            Extensions.RereadPlans();
             editing = true;
             atOpen = FloorPlan.Snapshot();
             undo.Clear();

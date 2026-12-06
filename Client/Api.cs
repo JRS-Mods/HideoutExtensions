@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using EFT.Hideout;
 using Newtonsoft.Json;
 using UnityEngine;
 
@@ -19,6 +20,73 @@ namespace HideoutExtensions
         /// <see cref="ExtensionRoom.Root"/> goes when the hideout unloads.
         /// </summary>
         public static event Action<ExtensionRoom> RoomReady;
+
+        /// <summary>
+        /// Asked before an area (or another mod's thing) is picked up on the overview to be moved, with its name. Return true to
+        /// go ahead now. Return false to hold it: call the action you're given to start the move later (on Unity's main thread;
+        /// it does nothing if something else is being moved by then), or never, to not start it. For a hideout shared between
+        /// players, so only one of them moves things at a time.
+        /// </summary>
+        public static Func<string, Action, bool> BeforeMove;
+
+        /// <summary>
+        /// Asked before a moved area is put down: its type (as the layout file has it) and the floor point under its icon. Return
+        /// why it can't go there (shown to the player), or null. For a mod with its own things in a room.
+        /// </summary>
+        public static Func<string, Vector3, string> CanPutDown;
+
+        /// <summary>An area or another mod's thing is being moved on the overview right now.</summary>
+        public static bool Moving => AreaMover.IsMoving;
+
+        /// <summary>
+        /// The area being moved on the overview just now: its type (as the layout file has it) and where it is from its home spot
+        /// (metres east and north, degrees turned). False if no area is. For a hideout shared between players, to show the move to
+        /// the others as it happens.
+        /// </summary>
+        public static bool Carrying(out string area, out float x, out float z, out float yaw) => AreaMover.Carrying(out area, out x, out z, out yaw);
+
+        /// <summary>Where the layout has an area (its type), from its home spot: all zero if it hasn't been moved. False if the hideout isn't up.</summary>
+        public static bool PlacedAt(string area, out float x, out float z, out float yaw) => AreaMover.PlacedAt(area, out x, out z, out yaw);
+
+        /// <summary>
+        /// Another player's move of an area, shown here as it happens (a hideout shared with them): the area (its type) goes where
+        /// they have it, from its home spot, and stays there for <paramref name="seconds"/> after the last call, or until the
+        /// layout file's read again (their move saved). Nothing's saved here. False if the area isn't in the scene, or it's being
+        /// moved here.
+        /// </summary>
+        public static bool ShowMove(string area, float x, float z, float yaw, float seconds) => AreaMover.ShowMove(area, x, z, yaw, seconds);
+
+        /// <summary>
+        /// The layout file or a floor plan has just been written by something else (a hideout shared with them): looked at on the
+        /// next frame rather than within a fifth of a second.
+        /// </summary>
+        public static void LayoutWritten()
+        {
+            AreaMover.LookNow();
+            Extensions.LookNow();
+        }
+
+        /// <summary>
+        /// The floor point an area stands on (under its icon): where it's been moved to, or will be once the game has given it its
+        /// data (early in loading it hasn't been put there yet); where it is if it hasn't been moved. For working out which room
+        /// an area is in.
+        /// </summary>
+        public static Vector3 StandsAt(HideoutArea area) => area == null ? Vector3.zero : AreaMover.StandsAt(area);
+
+        /// <summary>
+        /// One of your areas has been put somewhere new (given a room of its own, say): it's at home there now, and where it had
+        /// been moved to from its old place is forgotten.
+        /// </summary>
+        public static void Rehome(HideoutArea area) => AreaMover.Rehome(area);
+
+        /// <summary>Areas have moved: one was put down (or sent back), or the layout was read again because something else wrote it.</summary>
+        public static event Action AreasMoved;
+
+        internal static void RaiseAreasMoved()
+        {
+            try { AreasMoved?.Invoke(); }
+            catch (Exception e) { Plugin.Log.LogWarning("After an area moved: " + e.Message); }
+        }
 
         /// <summary>Every spot the server knows of, with its state, as last fetched (empty outside the hideout).</summary>
         public static IReadOnlyList<SpotInfo> Spots => Extensions.SpotList;

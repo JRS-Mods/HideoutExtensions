@@ -1,10 +1,27 @@
 # Changelog
 
+## 1.5.0
+
+Needs SPT 4.1.x (made on 4.1.6). Install over 1.4.0 (client and server) and restart the SPT server; your rooms, floor plans and moved areas carry over.
+
+### Added
+
+- **For a hideout shared between players** (Tushonka: Hideout Last Stand 1.0.1's Shared Hideout uses all of this): when the area layout or a floor plan is written by something else while the hideout's up, it's read again within a fifth of a second and the areas and rooms go where it has them, without loading the hideout again. Nothing's saved back.
+- **New for other mods** in `HideoutExtensionsApi`: `BeforeMove` (hold a move until it's this player's turn), `CanPutDown` (a reason an area can't go somewhere), `Moving`, `Carrying` and `ShowMove` (show another player's move as it happens), `PlacedAt`, `StandsAt` (the floor point an area stands on, even before it's been put there), `Rehome` (an area put somewhere new is at home there), `LayoutWritten` and the `AreasMoved` event.
+
+### Changed
+
+- **Room doors swing into their rooms**, as the hideout's own doors do (the Emergency Wall's opens into the gym): a room's door sits in the room's face of the wall, and the door between two rooms opens into the newer one.
+- **The South wing and the West hall no longer need the Emergency Wall at level 6.** They don't go near the gym. The annex corridor and the East hall still do.
+
+### Fixed
+
+- A layout or floor plan read again after the hideout was gone (a raid, or loaded once more) is always read fresh on the next visit, even for the same profile.
+
 ## 1.4.0
 
 Needs SPT 4.1.x (made on 4.1.6). Install over 1.3.0 (client and server) and restart the SPT server; your rooms and the places you moved areas to carry over.
 
-<!-- floor plan showcase video goes here -->
 
 ### Added
 

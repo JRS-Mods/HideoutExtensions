@@ -8,6 +8,29 @@ namespace HideoutExtensions
     /// The mod's own save files (area layout, floor plans). Written to a temporary file first and then swapped in, so quitting
     /// or a crash mid-save can't leave half a file; one that can't be read is kept aside (.bad) rather than saved over.
     /// </summary>
+    /// <summary>
+    /// When one of the save files was last read or written here, so one written since by something else (another player's change,
+    /// in a hideout shared with them, put there by the mod that shares it) can be read again.
+    /// </summary>
+    internal sealed class FileStamp
+    {
+        private string path;
+        private DateTime at;
+
+        /// <summary>Read or written here just now.</summary>
+        public void Took(string file) { path = file; at = SaveFile.WrittenAt(file); }
+
+        /// <summary>Whether it's been written by something else since (then it counts as read).</summary>
+        public bool Changed()
+        {
+            if (path == null) return false;
+            DateTime now = SaveFile.WrittenAt(path);
+            if (now == at) return false;
+            at = now;
+            return true;
+        }
+    }
+
     internal static class SaveFile
     {
         /// <summary>The file's contents, or null if there's none or it can't be read (<paramref name="otherwise"/> says what happens then).</summary>
@@ -27,6 +50,13 @@ namespace HideoutExtensions
                 catch (Exception) { }
                 return null;
             }
+        }
+
+        /// <summary>When a file was last written (MinValue if it isn't there or can't be looked at).</summary>
+        public static DateTime WrittenAt(string path)
+        {
+            try { return path != null && File.Exists(path) ? File.GetLastWriteTimeUtc(path) : DateTime.MinValue; }
+            catch (Exception) { return DateTime.MinValue; }
         }
 
         public static void Write(string path, string text)

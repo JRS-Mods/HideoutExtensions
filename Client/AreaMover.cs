@@ -49,8 +49,11 @@ namespace HideoutExtensions
         private static readonly Dictionary<string, Placement> layout = new Dictionary<string, Placement>();
         private static readonly Dictionary<HideoutArea, Home> homes = new Dictionary<HideoutArea, Home>();
         private static string file, profileId;
+        // When the layout file was last read or written here: written since by something else (another player's move, in a
+        // hideout shared with them, put here by the mod that shares it), it's read again and the areas go where it has them.
+        private static readonly FileStamp stamp = new FileStamp();
         private static GameObject style;
-        private static float settleUntil;
+        private static float settleUntil, nextStampLook;
 
         private static readonly List<MovableThing> things = new List<MovableThing>();
         // The lamps hung where a moved area used to stand.
@@ -70,6 +73,11 @@ namespace HideoutExtensions
         private static float yaw;
         private static GameObject blocker;
         private static TextMeshProUGUI hint;
+        // Where the area being moved is just now (null until the mouse first finds the floor).
+        private static Placement shown;
+        // Another player's move of an area, shown here as it happens (a hideout shared with them): until when it stays where
+        // they have it, not where this game's layout does. Their move saved and read here, it goes where the file says.
+        private static readonly Dictionary<HideoutArea, float> shownElsewhere = new Dictionary<HideoutArea, float>();
 
         internal static void Bind(ConfigFile config)
         {
@@ -102,11 +110,47 @@ namespace HideoutExtensions
             layout.Clear();
             file = HideoutScene.ProfileFile("layout", id);
             var read = SaveFile.Read<Dictionary<string, Placement>>(file, "the areas stand where the game has them");
+            stamp.Took(file);
             if (read != null)
                 foreach (var entry in read)
                     if (entry.Value != null) layout[entry.Key] = entry.Value;
             Plugin.Log.LogInfo($"Area layout: {layout.Count} moved area(s) for this profile{(layout.Count > 0 ? " (" + string.Join(", ", layout.Keys) + ")" : "")}.");
             return true;
+        }
+
+        // The layout file was written by something else while the hideout's up: what it has now, put out (an area it no longer has
+        // goes back where the game has it). One that can't be read just now is left as it was.
+        private static void Reread()
+        {
+            var read = SaveFile.Read<Dictionary<string, Placement>>(file, "the areas stay where they are");
+            if (read == null && File.Exists(file)) return;
+            // Someone else's move that was being shown is saved now: where the file has it is where it goes.
+            shownElsewhere.Clear();
+            var fresh = new Dictionary<string, Placement>();
+            if (read != null)
+                foreach (var entry in read)
+                    if (entry.Value != null) fresh[entry.Key] = entry.Value;
+            var changed = new List<string>();
+            foreach (string key in layout.Keys.Union(fresh.Keys))
+            {
+                bool had = layout.TryGetValue(key, out Placement was), has = fresh.TryGetValue(key, out Placement now);
+                if (had && has && Mathf.Approximately(was.X, now.X) && Mathf.Approximately(was.Z, now.Z) && Mathf.Approximately(was.Yaw, now.Yaw)) continue;
+                changed.Add(key);
+            }
+            if (changed.Count == 0) return;
+            foreach (HideoutArea area in Areas())
+            {
+                string key = Key(area);
+                if (key != null && changed.Contains(key) && !fresh.ContainsKey(key)) Pose(area, HomeOf(area), new Placement());
+            }
+            layout.Clear();
+            foreach (var entry in fresh) layout[entry.Key] = entry.Value;
+            reposed.Clear();
+            settleUntil = 0;
+            PlaceAll();
+            LightVacated(true);
+            Plugin.Log.LogInfo($"Area layout: changed by someone else ({string.Join(", ", changed)}); the areas are where it has them now.");
+            HideoutExtensionsApi.RaiseAreasMoved();
         }
 
         // Whether a floor point is in an annex room this profile hasn't built (or the rooms aren't known yet; with room
@@ -139,7 +183,9 @@ namespace HideoutExtensions
         {
             if (style == null)
             {
-                if (homes.Count > 0) { homes.Clear(); vacated.Clear(); reposed.Clear(); areaList = null; Stop(); }
+                // The hideout's gone (a raid, or loaded again): its layout's read again on the next visit, even for the same profile
+                // (a shared hideout's is always the same one, and it may have changed meanwhile).
+                if (homes.Count > 0) { homes.Clear(); vacated.Clear(); reposed.Clear(); areaList = null; Stop(); profileId = null; }
                 lampsDone = false; vacateEvery = 2;
                 if (!Enabled.Value || (style = HideoutScene.Style) == null) return;
                 if (!LoadLayout()) { style = null; return; }   // no profile yet: next time
@@ -147,7 +193,13 @@ namespace HideoutExtensions
             try
             {
                 // Another profile logged in since the hideout loaded: its own layout.
-                if (Time.frameCount % 30 == 0 && moving == null) LoadLayout();
+                // (Five times a second: a shared hideout's other player sees it as soon as it's written here; the file's date is all
+                // that's looked at.)
+                if (Time.unscaledTime >= nextStampLook && moving == null && thing == null && LoadLayout())
+                {
+                    nextStampLook = Time.unscaledTime + .2f;
+                    if (stamp.Changed()) Reread();
+                }
                 // The game loads the hideout behind the main menu, but its areas only get their data (and so their type,
                 // which is how they're saved) once you go in, which can be any time later; rooms get built, and the game
                 // may set an area back. So the moved areas are looked at all the time, not just after loading, and any not
@@ -206,7 +258,7 @@ namespace HideoutExtensions
             bool posed = false;
             foreach (HideoutArea area in Areas())
             {
-                if (area == null || area == moving) continue;
+                if (area == null || area == moving || ShownElsewhere(area)) continue;
                 string key = Key(area);
                 if (key == null || !layout.ContainsKey(key)) continue;
                 Home home = HomeOf(area);
@@ -335,7 +387,7 @@ namespace HideoutExtensions
             if (CullingManager.Instance != null)
             {
                 int parts = area.transform.childCount;
-                if (home.Culled == null || moving != area || home.CulledParts != parts)
+                if (home.Culled == null || (moving != area && !shownElsewhere.ContainsKey(area)) || home.CulledParts != parts)
                 {
                     home.Culled = area.GetComponentsInChildren<CullingObject>(true);
                     home.CulledParts = parts;
@@ -384,9 +436,15 @@ namespace HideoutExtensions
             }
             if (picked != null)
             {
-                thing = picked; thingFrom = picked.Root.position; thingTurn = picked.Root.rotation;
-                yaw = picked.Root.eulerAngles.y;
-                Block(hits.Select(h => h.gameObject.GetComponentInParent<AreaIcon>()).FirstOrDefault(i => i != null), picked.Name ?? picked.Root.name);
+                AreaIcon pickedIcon = hits.Select(h => h.gameObject.GetComponentInParent<AreaIcon>()).FirstOrDefault(i => i != null);
+                void BeginThing()
+                {
+                    if (picked.Root == null) return;
+                    thing = picked; thingFrom = picked.Root.position; thingTurn = picked.Root.rotation;
+                    yaw = picked.Root.eulerAngles.y;
+                    Block(pickedIcon, picked.Name ?? picked.Root.name);
+                }
+                if (MayMove(picked.Name ?? picked.Root.name, BeginThing)) BeginThing();
                 return;
             }
             AreaIcon icon = hits.Select(h => h.gameObject != null ? h.gameObject.GetComponentInParent<AreaIcon>() : null).FirstOrDefault(i => i != null && i.Data != null);
@@ -400,11 +458,143 @@ namespace HideoutExtensions
                 EFT.Communications.NotificationManager.DisplayWarningNotification($"{Name(area)} stays where it is (it holds up other things).");
                 return;
             }
-            HomeOf(area);
-            moving = area;
-            before = layout.TryGetValue(key, out Placement placed) ? new Placement { X = placed.X, Z = placed.Z, Yaw = placed.Yaw } : null;
-            yaw = before?.Yaw ?? 0;
-            Block(icon, Name(area));
+            void Begin()
+            {
+                if (area == null) return;
+                HomeOf(area);
+                moving = area;
+                before = layout.TryGetValue(key, out Placement placed) ? new Placement { X = placed.X, Z = placed.Z, Yaw = placed.Yaw } : null;
+                yaw = before?.Yaw ?? 0;
+                Block(icon, Name(area));
+            }
+            if (MayMove(Name(area), Begin)) Begin();
+        }
+
+        // Whether another mod lets the move start now (a shared hideout: only one player moving things at a time). If it says to
+        // wait, it starts the move itself once it can (on the main thread), as long as nothing else is being moved by then.
+        private static bool MayMove(string name, Action begin)
+        {
+            RereadIfChanged();
+            var ask = HideoutExtensionsApi.BeforeMove;
+            if (ask == null) return true;
+            try
+            {
+                return ask(name, () =>
+                {
+                    if (moving != null || thing != null || style == null || !Overview()) return;
+                    // The wait may have brought someone else's moves: this one starts from them.
+                    RereadIfChanged();
+                    try { begin(); }
+                    catch (Exception e) { Plugin.Log.LogError("Starting a move: " + e); Stop(); }
+                });
+            }
+            catch (Exception e)
+            {
+                Plugin.Log.LogWarning($"Asking whether {name} can be moved: {e.Message}");
+                return true;
+            }
+        }
+
+        // Whether another mod has a reason the area can't be put down there (the floor point under its icon), or null.
+        private static string Refused(string key, Vector3 point)
+        {
+            var ask = HideoutExtensionsApi.CanPutDown;
+            if (ask == null) return null;
+            try { return ask(key, point); }
+            catch (Exception e) { Plugin.Log.LogWarning($"Asking whether {key} can go there: {e.Message}"); return null; }
+        }
+
+        /// <summary>Something's being moved on the overview right now.</summary>
+        internal static bool IsMoving => moving != null || thing != null;
+
+        // The layout file written by something else since it was read (a shared hideout): read again now, before a move starts from it.
+        private static void RereadIfChanged()
+        {
+            if (moving == null && thing == null && style != null && LoadLayout() && stamp.Changed()) Reread();
+        }
+
+        // ---- a move shown to other players, and theirs shown here (a hideout shared with them) ----------------------
+
+        /// <summary>The area being moved just now: its key (its type) and where it is from its home spot. False if none is.</summary>
+        internal static bool Carrying(out string key, out float x, out float z, out float turned)
+        {
+            key = null; x = z = turned = 0;
+            if (moving == null || (key = Key(moving)) == null) return false;
+            Placement p = shown ?? before ?? new Placement();
+            x = p.X; z = p.Z; turned = p.Yaw;
+            return true;
+        }
+
+        /// <summary>Where this game's layout has an area (its key), from its home spot: all zero if it hasn't been moved.</summary>
+        internal static bool PlacedAt(string key, out float x, out float z, out float turned)
+        {
+            x = z = turned = 0;
+            if (key == null || style == null || !LoadLayout()) return false;
+            if (layout.TryGetValue(key, out Placement p)) { x = p.X; z = p.Z; turned = p.Yaw; }
+            return true;
+        }
+
+        /// <summary>
+        /// Someone else's move of an area, shown here as it happens: the area goes where they have it, and stays there (not
+        /// where this game's layout has it) for <paramref name="seconds"/> after the last call, or until the layout's read again.
+        /// False if the area isn't here, or this game is moving it.
+        /// </summary>
+        internal static bool ShowMove(string key, float x, float z, float turned, float seconds)
+        {
+            if (key == null || style == null || !Enabled.Value) return false;
+            HideoutArea area = Areas().FirstOrDefault(a => a != null && Key(a) == key);
+            if (area == null || area == moving) return false;
+            shownElsewhere[area] = Time.unscaledTime + seconds;
+            Pose(area, HomeOf(area), new Placement { X = x, Z = z, Yaw = turned });
+            return true;
+        }
+
+        private static bool ShownElsewhere(HideoutArea area)
+        {
+            if (!shownElsewhere.TryGetValue(area, out float until)) return false;
+            if (Time.unscaledTime < until) return true;
+            shownElsewhere.Remove(area);
+            return false;
+        }
+
+        /// <summary>A layout file's just been written by something else: looked at on the next frame, not in a fifth of a second.</summary>
+        internal static void LookNow() => nextStampLook = 0;
+
+        /// <summary>
+        /// The floor point an area stands on, under its icon: where it's been moved to (or will be put, once the game's given it its
+        /// data), or where it is if it hasn't been moved.
+        /// </summary>
+        internal static Vector3 StandsAt(HideoutArea area)
+        {
+            // Not kept as its home: the area may not be there yet (another mod's, still being placed).
+            Home home = homes.TryGetValue(area, out Home known) ? known : NewHome(area);
+            string key = area.Data?.Template?.Type.ToString() ?? (area.AreaTemplate != null ? area.AreaTemplate.Type.ToString() : null);
+            // (Early in loading the hideout this is asked before this mod has looked at the scene: the layout's read here if need be.)
+            if (key != null && Enabled.Value && LoadLayout() && layout.TryGetValue(key, out Placement p))
+            {
+                Vector3 moved = home.Pivot + new Vector3(p.X, 0, p.Z);
+                if (!Extensions.Ready || !InUnbuiltRoom(moved)) return moved;
+            }
+            return home.Pivot;
+        }
+
+        /// <summary>
+        /// Another mod has put one of its areas somewhere new (given it a room of its own, say): it's at home there now, and where it
+        /// had been moved to before, which was from its old place, is forgotten (and saved, if it had been moved).
+        /// </summary>
+        internal static void Rehome(HideoutArea area)
+        {
+            if (area == null) return;
+            if (area == moving) Stop();
+            homes.Remove(area);
+            reposed.Remove(area);
+            string key = Key(area);
+            if (key != null && style != null && LoadLayout() && layout.Remove(key))
+            {
+                Save();
+                Plugin.Log.LogInfo($"Area layout: {key} was put somewhere new by another mod; where it had been moved to is forgotten.");
+                HideoutExtensionsApi.RaiseAreasMoved();
+            }
         }
 
         private static bool IsIcon(GameObject go)
@@ -443,6 +633,7 @@ namespace HideoutExtensions
                 Save();
                 Stop();
                 LightVacated(true);
+                HideoutExtensionsApi.RaiseAreasMoved();
                 return;
             }
             if (Input.GetMouseButtonDown(1))
@@ -461,6 +652,7 @@ namespace HideoutExtensions
             Vector3 at = ray.GetPoint(distance);
             var placement = new Placement { X = at.x - home.Pivot.x, Z = at.z - home.Pivot.z, Yaw = yaw };
             Pose(moving, home, placement);
+            shown = placement;
 
             if (Input.GetMouseButtonDown(0))
             {
@@ -469,11 +661,18 @@ namespace HideoutExtensions
                     EFT.Communications.NotificationManager.DisplayWarningNotification("That room isn't built yet.");
                     return;
                 }
+                string refused = Refused(key, home.Pivot + new Vector3(placement.X, 0, placement.Z));
+                if (refused != null)
+                {
+                    EFT.Communications.NotificationManager.DisplayWarningNotification(refused);
+                    return;
+                }
                 layout[key] = placement;
                 Save();
                 Plugin.Log.LogInfo($"Moved {key}: {placement.X:0.##}, {placement.Z:0.##} m, turned {placement.Yaw:0}°.");
                 Stop();
                 LightVacated(true);
+                HideoutExtensionsApi.RaiseAreasMoved();
             }
         }
 
@@ -628,6 +827,7 @@ namespace HideoutExtensions
         {
             if (file == null) return;
             SaveFile.Write(file, JsonConvert.SerializeObject(layout, Formatting.Indented));
+            stamp.Took(file);
         }
 
         // A see-through screen over the game while an area's being moved, so its clicks don't select or open anything,
@@ -642,7 +842,7 @@ namespace HideoutExtensions
 
         private static void Stop()
         {
-            moving = null; before = null; thing = null;
+            moving = null; before = null; thing = null; shown = null;
             if (blocker != null) UnityEngine.Object.Destroy(blocker);
             blocker = null; hint = null;
         }
