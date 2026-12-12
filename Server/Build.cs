@@ -50,8 +50,8 @@ public sealed class SpotRouter(JsonUtil json, SpotCatalog catalog, ProfileHelper
 /// <summary>
 /// The client starts a build the way it starts any hideout improvement (HideoutImproveArea, with the items you handed
 /// over), giving the spot's id. The game's own handler would look for the id in an area's improvements and start all of
-/// that area's; for a spot's id this checks the build may start, that the items cover its cost, takes them as the game
-/// does (money from a stack, everything else whole) and starts that one build. Any other id goes to the game.
+/// that area's; for a spot's id this checks the build may start, that the items cover its cost, takes from each stack
+/// only as many as were handed over from it (Stacks) and starts that one build. Any other id goes to the game.
 /// </summary>
 [Injectable]
 public sealed class BuildPatch : AbstractPatch
@@ -84,13 +84,10 @@ public sealed class BuildPatch : AbstractPatch
         }
         foreach (HideoutItem handed in request.Items ?? new List<HideoutItem>())
         {
-            Item item = pmcData.Inventory!.Items!.First(i => i.Id == handed.Id);
-            if (payments.IsMoneyTpl(item.Template) && item.Upd?.StackObjectsCount is double stack && stack > (handed.Count ?? 0))
-            {
-                item.Upd.StackObjectsCount -= handed.Count ?? 0;
-                continue;
-            }
-            inventory.RemoveItem(pmcData, item.Id, sessionId, output);
+            // Gone already (the same stack handed in twice): nothing more to take.
+            Item? item = pmcData.Inventory!.Items!.FirstOrDefault(i => i.Id == handed.Id);
+            if (item is null) continue;
+            Stacks.Take(inventory, pmcData, item, handed, sessionId, output);
         }
         var started = new HideoutImprovement { Completed = false, ImproveCompleteTimestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + spot.BuildSeconds };
         pmcData.Hideout!.Improvements ??= new Dictionary<MongoId, HideoutImprovement>();
@@ -113,8 +110,7 @@ public sealed class BuildPatch : AbstractPatch
             Item? item = pmc.Inventory?.Items?.FirstOrDefault(i => i.Id == h.Id);
             if (item == null) return "an item you chose is gone";
             if (spot.Requirements.All(c => new MongoId(c.Template) != item.Template)) return $"{item.Template} isn't part of its cost";
-            double count = payments!.IsMoneyTpl(item.Template) ? h.Count ?? 0 : item.Upd?.StackObjectsCount ?? 1;
-            given[item.Template] = given.GetValueOrDefault(item.Template) + count;
+            given[item.Template] = given.GetValueOrDefault(item.Template) + Stacks.Handed(item, h);
         }
         foreach (Cost cost in spot.Requirements)
             if (given.GetValueOrDefault(new MongoId(cost.Template)) < cost.Count) return $"not enough of {cost.Template} handed over";

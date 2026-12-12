@@ -128,7 +128,11 @@ namespace HideoutExtensions
                 try
                 {
                     lamp.Enabled = lit;
-                    if (lit && lamp.LampState == Turnable.EState.Off) lamp.Switch(Turnable.EState.On);
+                    // Setting Enabled re-runs the lamp's last switch: a tube copied while the hideout's tubes were off was
+                    // last switched off, so here it's turning off, not off, and an "is it off?" test never switched it on
+                    // (dark rooms after changing the lights to tubes).
+                    if (lit && lamp.LampState != Turnable.EState.On && lamp.LampState != Turnable.EState.TurningOn)
+                        lamp.Switch(Turnable.EState.On);
                 }
                 catch (Exception e)
                 {

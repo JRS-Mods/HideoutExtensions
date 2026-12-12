@@ -277,7 +277,7 @@ namespace HideoutExtensions
             foreach (Light light in copy.GetComponentsInChildren<Light>(true)) light.intensity *= LampStrength;
             holder.gameObject.SetActive(true);
             // Its top against the ceiling (the hideout's ceilings aren't all the same height, so it can't hang as it does there).
-            var shown = copy.GetComponentsInChildren<MeshRenderer>().Where(r => r.name.IndexOf("SHADOW", StringComparison.Ordinal) < 0).ToArray();
+            var shown = Fitting(copy);
             if (shown.Length > 0)
             {
                 copy.position += Vector3.up * (at.y + ceiling - shown.Max(r => r.bounds.max.y));
@@ -292,6 +292,27 @@ namespace HideoutExtensions
                 }
             }
             return holder;
+        }
+
+        /// <summary>
+        /// The lamp's own model, to fit it by: the renderers its LOD group draws it with, else every renderer with a mesh,
+        /// never a shadow caster's. Not its lights' shapes: the shooting range's tube lamp has three renderers that are its
+        /// area lights (MainAreaNew, AreaLight), empty in the scene and given their shape by the game while the lamp's lit.
+        /// Copied from a lit lamp they can reach well above the tube, and fitting their top to the ceiling hung the tube at
+        /// chest height (a player's report: fine at first, then floating).
+        /// </summary>
+        private static MeshRenderer[] Fitting(Transform copy)
+        {
+            bool Model(Renderer r) => r is MeshRenderer && r != null && r.enabled && r.gameObject.activeInHierarchy
+                                      && r.name.IndexOf("SHADOW", StringComparison.OrdinalIgnoreCase) < 0
+                                      && r.GetComponent<MeshFilter>()?.sharedMesh != null;
+            LODGroup lods = copy.GetComponentInChildren<LODGroup>(true);
+            if (lods != null)
+            {
+                var drawn = lods.GetLODs().SelectMany(l => l.renderers ?? new Renderer[0]).Where(Model).Cast<MeshRenderer>().Distinct().ToArray();
+                if (drawn.Length > 0) return drawn;
+            }
+            return copy.GetComponentsInChildren<MeshRenderer>().Where(r => Model(r) && r.name.IndexOf("Area", StringComparison.Ordinal) < 0).ToArray();
         }
 
         private static Transform Copy(Transform original, Transform parent, Quaternion rotation, Vector3 position, bool keepLights, bool working = false)

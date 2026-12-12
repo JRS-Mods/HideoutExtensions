@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.5.1
+
+Needs SPT 4.1.x. Install over 1.5.0 (client and server) and restart the SPT server; your rooms, floor plans and moved areas carry over.
+
+### Fixed
+
+- **Building a room or an area could take whole stacks of its materials.** With a mod that stacks building materials (bolts, wires, nails and so on), a cost of 3 took the whole stack of 25 or 30 from your stash. Only what it costs is taken now, from rooms and from every area's builds and upgrades (the game's, and other mods' such as Hideout Last Stand's). The game itself only ever took part of a stack of money.
+- **Rooms stayed dark after changing the hideout's lights to tubes.** A room's lamps copied while the hideout's tubes were off never switched on. They come on with the rest now.
+- **Tube lamps in rooms floated at chest height.** Fine at first, then hanging in mid-air: the lamp was fitted to the ceiling by its lights' shapes, which reach well above the tube while it's lit. It's fitted by the lamp itself now.
+
 ## 1.5.0
 
 Needs SPT 4.1.x (made on 4.1.6). Install over 1.4.0 (client and server) and restart the SPT server; your rooms, floor plans and moved areas carry over.
