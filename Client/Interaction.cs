@@ -1,10 +1,12 @@
 using System;
 using System.Linq;
+using System.Reflection;
 using EFT;
 using EFT.Hideout;
 using EFT.Interactive;
 using EFT.UI;
 using HarmonyLib;
+using SPTushonka.Reflection.Patching;
 
 namespace HideoutExtensions
 {
@@ -13,6 +15,8 @@ namespace HideoutExtensions
     /// <summary>What the game's interaction check finds when you look at a spot, its door or the room's way out.</summary>
     internal sealed class ExtensionInteractive : InteractableObject
     {
+        public ExtensionInteractive(IntPtr pointer) : base(pointer) { }
+
         internal Site Site;
         internal Role Role;
         internal SwingDoor Door;
@@ -27,11 +31,15 @@ namespace HideoutExtensions
     /// </summary>
     internal static class Interaction
     {
-        internal static void Patch(Harmony harmony)
+        internal static void Patch() => new ActionsPatch().Enable();
+
+        private sealed class ActionsPatch : ModulePatch
         {
-            var actions = AccessTools.Method(typeof(InteractionContextHelper), nameof(InteractionContextHelper.GetAvailableActions),
-                new[] { typeof(GamePlayerOwner), typeof(IInteractive) }) ?? throw new MissingMethodException(nameof(InteractionContextHelper), "GetAvailableActions(owner, interactive)");
-            harmony.Patch(actions, prefix: new HarmonyMethod(typeof(Interaction), nameof(Actions)));
+            protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(InteractionContextHelper), nameof(InteractionContextHelper.GetAvailableActions),
+                new[] { typeof(GamePlayerOwner), typeof(IInteractive) });
+
+            [PatchPrefix]
+            private static bool Prefix(GamePlayerOwner owner, IInteractive interactive, ref AvailableInteractionState __result) => Actions(owner, interactive, ref __result);
         }
 
         // The game has no actions for an object type it doesn't know (it throws), so these are answered first.
@@ -55,11 +63,11 @@ namespace HideoutExtensions
             {
                 case Role.Door when target.Door != null:
                     SwingDoor door = target.Door;
-                    if (door.IsOpen) state.Actions.Add(new InteractionAction { Name = "Close", Action = door.Close });
+                    if (door.IsOpen) state.Actions.Add(new InteractionAction { Name = "Close", Action = new Action(door.Close) });
                     else
                     {
-                        state.Actions.Add(new InteractionAction { Name = "Open", Action = door.Open });
-                        state.Actions.Add(new InteractionAction { Name = "Breach", Action = door.Breach });
+                        state.Actions.Add(new InteractionAction { Name = "Open", Action = new Action(door.Open) });
+                        state.Actions.Add(new InteractionAction { Name = "Breach", Action = new Action(door.Breach) });
                     }
                     break;
                 case Role.RangeControl:
@@ -75,7 +83,7 @@ namespace HideoutExtensions
                     ItemRequirement[] cost = site.Requirements();
                     string locked = site.Locked();
                     bool can = locked == null && cost.All(r => r.Fulfilled);
-                    state.Actions.Add(new InteractionAction { Name = "Build " + site.Spot.Name, Disabled = !can, Action = site.Build });
+                    state.Actions.Add(new InteractionAction { Name = "Build " + site.Spot.Name, Disabled = !can, Action = new Action(site.Build) });
                     if (locked != null) Info(state, "Locked: " + locked);
                     foreach (ItemRequirement r in cost) Info(state, $"{r.ItemName}: {Count(r.UserItemsCount)} / {Count(r.IntCount)}");
                     Info(state, "Build time: " + Site.Duration(site.Spot.BuildSeconds));
@@ -86,7 +94,7 @@ namespace HideoutExtensions
         }
 
         private static void Info(AvailableInteractionState state, string text)
-            => state.Actions.Add(new InteractionAction { Name = text, Disabled = true, Action = () => { } });
+            => state.Actions.Add(new InteractionAction { Name = text, Disabled = true, Action = new Action(() => { }) });
 
         private static string Count(int n) => n >= 10000 ? n.ToString("N0") : n.ToString();
     }

@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using EFT.Hideout;
-using Newtonsoft.Json;
+using System.Text.Json.Serialization;
 using UnityEngine;
 
 namespace HideoutExtensions
@@ -177,146 +177,146 @@ namespace HideoutExtensions
     /// <summary>One spot, as the server mod describes it.</summary>
     public sealed class SpotInfo
     {
-        [JsonProperty("id")] public string Id { get; set; }
-        [JsonProperty("name")] public string Name { get; set; }
-        [JsonProperty("description")] public string Description { get; set; }
-        [JsonProperty("room")] public RoomInfo Room { get; set; } = new RoomInfo();
+        [JsonPropertyName("id")] public string Id { get; set; }
+        [JsonPropertyName("name")] public string Name { get; set; }
+        [JsonPropertyName("description")] public string Description { get; set; }
+        [JsonPropertyName("room")] public RoomInfo Room { get; set; } = new RoomInfo();
         /// <summary>Entered through a door in one of the hideout's own walls (and back through <see cref="Inside"/>), or null.</summary>
-        [JsonProperty("door")] public DoorInfo Door { get; set; }
-        [JsonProperty("inside")] public DoorInfo Inside { get; set; }
+        [JsonPropertyName("door")] public DoorInfo Door { get; set; }
+        [JsonPropertyName("inside")] public DoorInfo Inside { get; set; }
         /// <summary>More ways through the hideout's walls into the same room, all cut when it's built.</summary>
-        [JsonProperty("moreDoors")] public List<DoorPairInfo> MoreDoors { get; set; } = new List<DoorPairInfo>();
+        [JsonPropertyName("moreDoors")] public List<DoorPairInfo> MoreDoors { get; set; } = new List<DoorPairInfo>();
         /// <summary>Doorways to other spots' rooms that appear once both rooms are built; neither has to wait for the other.</summary>
-        [JsonProperty("links")] public List<OpeningInfo> Links { get; set; } = new List<OpeningInfo>();
+        [JsonPropertyName("links")] public List<OpeningInfo> Links { get; set; } = new List<OpeningInfo>();
         /// <summary>Entered through a doorway from another spot's room, or null.</summary>
-        [JsonProperty("opening")] public OpeningInfo Opening { get; set; }
+        [JsonPropertyName("opening")] public OpeningInfo Opening { get; set; }
         /// <summary>Changes to the hideout's own things once this spot is built (moved out of the way, or hidden).</summary>
-        [JsonProperty("hideoutEdits")] public List<HideoutEditInfo> HideoutEdits { get; set; } = new List<HideoutEditInfo>();
+        [JsonPropertyName("hideoutEdits")] public List<HideoutEditInfo> HideoutEdits { get; set; } = new List<HideoutEditInfo>();
         /// <summary>For a room with a door: the spot that has to be built first (the room the door is in), or null.</summary>
-        [JsonProperty("after")] public string After { get; set; }
-        [JsonProperty("requirements")] public List<CostInfo> Requirements { get; set; } = new List<CostInfo>();
-        [JsonProperty("buildSeconds")] public int BuildSeconds { get; set; }
+        [JsonPropertyName("after")] public string After { get; set; }
+        [JsonPropertyName("requirements")] public List<CostInfo> Requirements { get; set; } = new List<CostInfo>();
+        [JsonPropertyName("buildSeconds")] public int BuildSeconds { get; set; }
         /// <summary>Why it can't be built yet, or null.</summary>
-        [JsonProperty("locked")] public string Locked { get; set; }
+        [JsonPropertyName("locked")] public string Locked { get; set; }
         /// <summary>"none", "building" or "built", as the server had it when last asked.</summary>
-        [JsonProperty("state")] public string State { get; set; }
-        [JsonProperty("completeAt")] public long CompleteAt { get; set; }
+        [JsonPropertyName("state")] public string State { get; set; }
+        [JsonPropertyName("completeAt")] public long CompleteAt { get; set; }
     }
 
     public sealed class DoorInfo
     {
         /// <summary>On the floor, at the middle of the doorway, in the wall's plane (hideout world coordinates).</summary>
-        [JsonProperty("position")] public float[] Position { get; set; } = new float[3];
+        [JsonPropertyName("position")] public float[] Position { get; set; } = new float[3];
         /// <summary>Degrees about vertical the door's face looks, towards where you stand (0 = +z, 90 = +x).</summary>
-        [JsonProperty("facing")] public float Facing { get; set; }
+        [JsonPropertyName("facing")] public float Facing { get; set; }
         /// <summary>The doorway's size in metres (0 = an ordinary door's). Set on a spot's door, and it counts for the whole way through.</summary>
-        [JsonProperty("width")] public float Width { get; set; }
-        [JsonProperty("height")] public float Height { get; set; }
+        [JsonPropertyName("width")] public float Width { get; set; }
+        [JsonPropertyName("height")] public float Height { get; set; }
         /// <summary>Once built it's a bare opening, with no door or frame: for joining a room on as part of the room it opens from.</summary>
-        [JsonProperty("open")] public bool Open { get; set; }
+        [JsonPropertyName("open")] public bool Open { get; set; }
     }
 
     /// <summary>One more way through a wall: the same as a spot's door and inside.</summary>
     public sealed class DoorPairInfo
     {
-        [JsonProperty("door")] public DoorInfo Door { get; set; }
-        [JsonProperty("inside")] public DoorInfo Inside { get; set; }
+        [JsonPropertyName("door")] public DoorInfo Door { get; set; }
+        [JsonPropertyName("inside")] public DoorInfo Inside { get; set; }
     }
 
     /// <summary>A copy of one of the hideout's own objects standing in a room.</summary>
     public sealed class PropInfo
     {
         /// <summary>Its path in the hideout's scene.</summary>
-        [JsonProperty("path")] public string Path { get; set; }
+        [JsonPropertyName("path")] public string Path { get; set; }
         /// <summary>Where it stands (hideout world coordinates), unless <see cref="Move"/> is set.</summary>
-        [JsonProperty("position")] public float[] Position { get; set; }
-        [JsonProperty("facing")] public float Facing { get; set; }
+        [JsonPropertyName("position")] public float[] Position { get; set; }
+        [JsonPropertyName("facing")] public float Facing { get; set; }
         /// <summary>Where it stands relative to the original (metres, x y z), turned the same way.</summary>
-        [JsonProperty("move")] public float[] Move { get; set; }
+        [JsonPropertyName("move")] public float[] Move { get; set; }
         /// <summary>A shooting range target that keeps working: hit, it drops and comes back up. Otherwise its scripts are left off.</summary>
-        [JsonProperty("live")] public bool Live { get; set; }
+        [JsonPropertyName("live")] public bool Live { get; set; }
         /// <summary>A live target: the distance on the range's control that brings it up.</summary>
-        [JsonProperty("distance")] public int Distance { get; set; }
+        [JsonPropertyName("distance")] public int Distance { get; set; }
         /// <summary>A rail target: only its paper target shows, for more than one on a rail.</summary>
-        [JsonProperty("targetOnly")] public bool TargetOnly { get; set; }
+        [JsonPropertyName("targetOnly")] public bool TargetOnly { get; set; }
     }
 
     /// <summary>Distance marks painted across a shooting range: a line over the floor, and the distance on the floor and both walls.</summary>
     public sealed class RangeMarksInfo
     {
         /// <summary>Where distances are measured from, along z.</summary>
-        [JsonProperty("zero")] public float Zero { get; set; }
+        [JsonPropertyName("zero")] public float Zero { get; set; }
         /// <summary>The first mark's distance, the distance between marks, and how many.</summary>
-        [JsonProperty("first")] public float First { get; set; }
-        [JsonProperty("step")] public float Step { get; set; }
-        [JsonProperty("count")] public int Count { get; set; }
+        [JsonPropertyName("first")] public float First { get; set; }
+        [JsonPropertyName("step")] public float Step { get; set; }
+        [JsonPropertyName("count")] public int Count { get; set; }
         /// <summary>The range's walls, in x.</summary>
-        [JsonProperty("west")] public float West { get; set; }
-        [JsonProperty("east")] public float East { get; set; }
+        [JsonPropertyName("west")] public float West { get; set; }
+        [JsonPropertyName("east")] public float East { get; set; }
         /// <summary>Where the control that picks a distance stands, or null for none.</summary>
-        [JsonProperty("panel")] public float[] Panel { get; set; }
+        [JsonPropertyName("panel")] public float[] Panel { get; set; }
     }
 
     public sealed class OpeningInfo
     {
-        [JsonProperty("from")] public string From { get; set; }
+        [JsonPropertyName("from")] public string From { get; set; }
         /// <summary>On the floor at the middle of the doorway, halfway through the wall between the two rooms.</summary>
-        [JsonProperty("position")] public float[] Position { get; set; } = new float[3];
+        [JsonPropertyName("position")] public float[] Position { get; set; } = new float[3];
         /// <summary>Degrees about vertical, pointing into the room it's reached from.</summary>
-        [JsonProperty("facing")] public float Facing { get; set; }
+        [JsonPropertyName("facing")] public float Facing { get; set; }
         /// <summary>Optional: the doorway's size in metres (0 = an ordinary door's).</summary>
-        [JsonProperty("width")] public float Width { get; set; }
-        [JsonProperty("height")] public float Height { get; set; }
+        [JsonPropertyName("width")] public float Width { get; set; }
+        [JsonPropertyName("height")] public float Height { get; set; }
         /// <summary>Optional: a bare opening, with no door in it.</summary>
-        [JsonProperty("open")] public bool Open { get; set; }
+        [JsonPropertyName("open")] public bool Open { get; set; }
     }
 
     /// <summary>The room's inside in hideout world coordinates: floor from min to max (x, z).</summary>
     public sealed class RoomInfo
     {
-        [JsonProperty("min")] public float[] Min { get; set; } = new float[2];
-        [JsonProperty("max")] public float[] Max { get; set; } = new float[2];
-        [JsonProperty("floor")] public float Floor { get; set; }
-        [JsonProperty("height")] public float Height { get; set; } = 3.1f;
-        [JsonProperty("lamps")] public int Lamps { get; set; } = 2;
+        [JsonPropertyName("min")] public float[] Min { get; set; } = new float[2];
+        [JsonPropertyName("max")] public float[] Max { get; set; } = new float[2];
+        [JsonPropertyName("floor")] public float Floor { get; set; }
+        [JsonPropertyName("height")] public float Height { get; set; } = 3.1f;
+        [JsonPropertyName("lamps")] public int Lamps { get; set; } = 2;
         /// <summary>"hideout": the main hall's paint (the hideout's current style); "basement": the raw concrete of the room
         /// behind the emergency wall; "existing": a space the hideout's own model already has, which only gets lamps.</summary>
-        [JsonProperty("style")] public string Style { get; set; } = "hideout";
+        [JsonPropertyName("style")] public string Style { get; set; } = "hideout";
         /// <summary>Pillar walls inside the room (a beam on pillars, like the room behind the emergency wall's).</summary>
-        [JsonProperty("pillarWalls")] public List<PillarWallInfo> PillarWalls { get; set; } = new List<PillarWallInfo>();
+        [JsonPropertyName("pillarWalls")] public List<PillarWallInfo> PillarWalls { get; set; } = new List<PillarWallInfo>();
         /// <summary>Plain blocks in the room's walls' material, to cover things that poke into it.</summary>
-        [JsonProperty("blocks")] public List<BlockInfo> Blocks { get; set; } = new List<BlockInfo>();
+        [JsonPropertyName("blocks")] public List<BlockInfo> Blocks { get; set; } = new List<BlockInfo>();
         /// <summary>Copies of the hideout's own objects standing in the room.</summary>
-        [JsonProperty("props")] public List<PropInfo> Props { get; set; } = new List<PropInfo>();
+        [JsonPropertyName("props")] public List<PropInfo> Props { get; set; } = new List<PropInfo>();
         /// <summary>Distance marks down a shooting range, or null.</summary>
-        [JsonProperty("rangeMarks")] public RangeMarksInfo RangeMarks { get; set; }
+        [JsonPropertyName("rangeMarks")] public RangeMarksInfo RangeMarks { get; set; }
     }
 
     /// <summary>One of the hideout's own objects, by its path in the scene: moved by <see cref="Move"/> (metres, x y z) or hidden.</summary>
     public sealed class HideoutEditInfo
     {
-        [JsonProperty("path")] public string Path { get; set; }
-        [JsonProperty("move")] public float[] Move { get; set; }
-        [JsonProperty("hide")] public bool Hide { get; set; }
+        [JsonPropertyName("path")] public string Path { get; set; }
+        [JsonPropertyName("move")] public float[] Move { get; set; }
+        [JsonPropertyName("hide")] public bool Hide { get; set; }
     }
 
     /// <summary>A box in hideout world coordinates, from min to max (x, y, z).</summary>
     public sealed class BlockInfo
     {
-        [JsonProperty("min")] public float[] Min { get; set; } = new float[3];
-        [JsonProperty("max")] public float[] Max { get; set; } = new float[3];
+        [JsonPropertyName("min")] public float[] Min { get; set; } = new float[3];
+        [JsonPropertyName("max")] public float[] Max { get; set; } = new float[3];
     }
 
     /// <summary>A pillar wall across a room: from one end to the other on the floor (x, z), along x or z.</summary>
     public sealed class PillarWallInfo
     {
-        [JsonProperty("from")] public float[] From { get; set; } = new float[2];
-        [JsonProperty("to")] public float[] To { get; set; } = new float[2];
+        [JsonPropertyName("from")] public float[] From { get; set; } = new float[2];
+        [JsonPropertyName("to")] public float[] To { get; set; } = new float[2];
     }
 
     public sealed class CostInfo
     {
-        [JsonProperty("template")] public string Template { get; set; }
-        [JsonProperty("count")] public int Count { get; set; }
+        [JsonPropertyName("template")] public string Template { get; set; }
+        [JsonPropertyName("count")] public int Count { get; set; }
     }
 }

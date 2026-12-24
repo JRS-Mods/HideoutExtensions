@@ -5,6 +5,7 @@ using Comfort.Common;
 using EFT;
 using EFT.Hideout;
 using EFT.Interactive;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using UnityEngine;
 
 namespace HideoutExtensions
@@ -252,6 +253,8 @@ namespace HideoutExtensions
         /// <summary>The hanging bulb, from the ceiling over <paramref name="at"/>.</summary>
         public Transform Bulb(Transform parent, Vector3 at, float ceiling) => Hang(bulb, parent, at, 0, ceiling);
 
+        private static T[] Kept<T>(Il2CppReferenceArray<T> all) where T : UnityEngine.Object => all == null ? new T[0] : all.Where(x => x != null).ToArray();
+
         private static int lamps;
         private const float LampStrength = .75f, LightUnderFitting = .15f;
 
@@ -265,13 +268,13 @@ namespace HideoutExtensions
             foreach (LampController controller in copy.GetComponentsInChildren<LampController>(true))
             {
                 controller.Id = $"HideoutExtensions.lamp.{++lamps}";
-                controller.Lights = (controller.Lights ?? new Light[0]).Where(l => l != null).ToArray();
-                controller.AreaAndTubeLights = (controller.AreaAndTubeLights ?? new BaseLight[0]).Where(l => l != null).ToArray();
-                controller.CustomLights = (controller.CustomLights ?? new AdvancedLight[0]).Where(l => l != null).ToArray();
-                controller.MultiFlareLights = (controller.MultiFlareLights ?? new MultiFlare.FlareLight[0]).Where(l => l != null).ToArray();
-                controller.OnObjects = (controller.OnObjects ?? new GameObject[0]).Where(o => o != null).ToArray();
-                controller.OffObjects = (controller.OffObjects ?? new GameObject[0]).Where(o => o != null).ToArray();
-                controller.DestroyedObjects = (controller.DestroyedObjects ?? new GameObject[0]).Where(o => o != null).ToArray();
+                controller.Lights = Kept(controller.Lights);
+                controller.AreaAndTubeLights = Kept(controller.AreaAndTubeLights);
+                controller.CustomLights = Kept(controller.CustomLights);
+                controller.MultiFlareLights = Kept(controller.MultiFlareLights);
+                controller.OnObjects = Kept(controller.OnObjects);
+                controller.OffObjects = Kept(controller.OffObjects);
+                controller.DestroyedObjects = Kept(controller.DestroyedObjects);
             }
             // Spaced evenly over a room, at full strength they overexpose it. Before the lamp script wakes, so it keeps this strength.
             foreach (Light light in copy.GetComponentsInChildren<Light>(true)) light.intensity *= LampStrength;

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using SPTushonka.Reflection.Il2Cpp;
 using UnityEngine;
 using UnityEngine.AI;
 
@@ -65,7 +66,7 @@ namespace HideoutExtensions
                 var built = new NavMeshData(settings.agentTypeID);
                 data = NavMesh.AddNavMeshData(built);
                 int count = sources.Count, build = ++builds;
-                AsyncOperation work = NavMeshBuilder.UpdateNavMeshDataAsync(built, settings, sources, bounds);
+                AsyncOperation work = NavMeshBuilder.UpdateNavMeshDataAsync(built, settings, sources.ToIl2CppList(), bounds);
                 var ways = doorways.ToList();
                 work.completed += _ =>
                 {

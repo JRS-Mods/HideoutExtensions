@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Linq;
-using Newtonsoft.Json;
 using UnityEngine;
 
 namespace HideoutExtensions.Tests
@@ -119,18 +118,18 @@ namespace HideoutExtensions.Tests
                 Areas = { ["Gym"] = new AreaMover.Placement { X = 3, Z = -1, Yaw = 270 } },
                 Plans = new Dictionary<string, RoomPlan> { [FloorPlan.HideoutKey] = new RoomPlan { Doors = { new PlanDoor { Id = "t", Host = FloorPlan.ThroughHost, Depth = .5f } } } },
             };
-            var back = JsonConvert.DeserializeObject<RaidCopy.Snapshot>(JsonConvert.SerializeObject(snapshot));
+            var back = Json.Read<RaidCopy.Snapshot>(Json.Write(snapshot));
             Assert.Equal(North, back.Built.Single(), "built");
             Assert.Near(270, back.Areas["Gym"].Yaw, 0, "area");
             Assert.Near(.5f, back.Plans[FloorPlan.HideoutKey].Doors.Single().Depth, 0, "plan");
-            var old = JsonConvert.DeserializeObject<RaidCopy.Snapshot>("{\"built\":[],\"areas\":{}}");
+            var old = Json.Read<RaidCopy.Snapshot>("{\"built\":[],\"areas\":{}}");
             Assert.Null(old.Plans, "a snapshot from before plans: the profile's own are used");
         }
 
         [Test]
         private static void OpeningsSizeAndBareOpeningComeFromTheSpot()
         {
-            var spot = JsonConvert.DeserializeObject<SpotInfo>("{\"id\":\"x\",\"opening\":{\"from\":\"y\",\"position\":[1,0,2],\"facing\":90,\"width\":3,\"height\":2.4,\"open\":true}}");
+            var spot = Json.Read<SpotInfo>("{\"id\":\"x\",\"opening\":{\"from\":\"y\",\"position\":[1,0,2],\"facing\":90,\"width\":3,\"height\":2.4,\"open\":true}}");
             Assert.True(spot.Opening.Open, "open");
             Assert.Near(3, spot.Opening.Width, 0, "width");
             Assert.Near(2.4f, spot.Opening.Height, 1e-6f, "height");

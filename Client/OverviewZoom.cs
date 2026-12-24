@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
 using BepInEx.Configuration;
 using EFT;
 using EFT.Hideout;
 using HarmonyLib;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace HideoutExtensions
@@ -23,10 +26,6 @@ namespace HideoutExtensions
         // Metres per scroll notch for each unit of the game's zoom step (it zooms by 4 per notch: 6 m).
         private const float MetresPerStep = 1.5f;
 
-        private static readonly AccessTools.FieldRef<HideoutCamera, float> currentFov = AccessTools.FieldRefAccess<HideoutCamera, float>("_currentFOV");
-        private static readonly AccessTools.FieldRef<HideoutCamera, float> defaultFov = AccessTools.FieldRefAccess<HideoutCamera, float>("_defaultFOV");
-        private static readonly AccessTools.FieldRef<HideoutCamera, ECameraMoveType> moveType = AccessTools.FieldRefAccess<HideoutCamera, ECameraMoveType>("_cameraMoveType");
-
         private sealed class Pull { public float Target, Now; }
         private static readonly Dictionary<HideoutCamera, Pull> pulls = new Dictionary<HideoutCamera, Pull>();
         // The scene whose culling boxes are raised already (once per hideout load, high enough for the furthest pull).
@@ -44,24 +43,36 @@ namespace HideoutExtensions
                     new AcceptableValueRange<float>(0f, 200f)));
         }
 
-        internal static void Patch(Harmony harmony)
+        internal static void Patch() => new ZoomPatch().Enable();
+
+        // The controller's zoom, not the camera's own: that's compiled into it, so the game never calls it.
+        private sealed class ZoomPatch : ModulePatch
         {
-            var zoom = AccessTools.Method(typeof(HideoutCamera), nameof(HideoutCamera.Zoom), new[] { typeof(float?) })
-                       ?? throw new MissingMethodException(nameof(HideoutCamera), "Zoom(float?)");
-            harmony.Patch(zoom, prefix: new HarmonyMethod(typeof(OverviewZoom), nameof(Zooming)));
+            protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(HideoutCameraController), nameof(HideoutCameraController.Zoom));
+
+            [PatchPrefix]
+            private static bool Prefix(HideoutCameraController __instance, Il2CppSystem.Nullable<float> value)
+            {
+                float? zoom = value != null && value.HasValue ? value.Value : null;
+                HideoutCamera[] cameras = __instance._camerasWithPath;
+                var zooming = cameras.Where(c => Zooming(c, zoom)).ToList();
+                if (zooming.Count == cameras.Length) return true;
+                foreach (HideoutCamera camera in zooming) camera.Zoom(value);
+                return false;
+            }
         }
 
         // false skips the game's zoom: scrolling in while backed away comes back first.
-        private static bool Zooming(HideoutCamera __instance, float? zoom)
+        private static bool Zooming(HideoutCamera camera, float? zoom)
         {
             try
             {
-                if (__instance == null) return true;
-                if (!pulls.TryGetValue(__instance, out Pull pull)) pulls[__instance] = pull = new Pull();
+                if (camera == null) return true;
+                if (!pulls.TryGetValue(camera, out Pull pull)) pulls[camera] = pull = new Pull();
                 if (zoom == null) { pull.Target = 0; return true; }
-                if (moveType(__instance) != ECameraMoveType.FreeSpace || Extra.Value <= 0) { pull.Target = 0; return true; }
+                if (camera._cameraMoveType != ECameraMoveType.FreeSpace || Extra.Value <= 0) { pull.Target = 0; return true; }
                 float step = zoom.Value * MetresPerStep;
-                if (step > 0 && currentFov(__instance) >= defaultFov(__instance) - 0.01f)
+                if (step > 0 && camera._currentFOV >= camera._defaultFOV - 0.01f)
                 {
                     pull.Target = Mathf.Min(pull.Target + step, Extra.Value);
                     return true;

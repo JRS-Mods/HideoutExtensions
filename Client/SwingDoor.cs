@@ -13,6 +13,8 @@ namespace HideoutExtensions
     /// </summary>
     internal sealed class SwingDoor : MonoBehaviour
     {
+        public SwingDoor(IntPtr pointer) : base(pointer) { }
+
         private const float OpenAngle = 95, BreachAngle = 105, Speed = 110, BreachSpeed = 650;
         private static readonly Dictionary<string, bool> left = new Dictionary<string, bool>();
 
@@ -122,7 +124,9 @@ namespace HideoutExtensions
             {
                 if (MonoBehaviourSingleton<BetterAudio>.Instantiated)
                 {
-                    MonoBehaviourSingleton<BetterAudio>.Instance.PlayAtPoint(at, clip, BetterAudio.AudioSourceGroupType.InteractiveObjects, rolloff, volume, EOcclusionTest.None, null, true, true);
+                    PlayOptions options = PlayOptions.Default;
+                    options.volume = volume;
+                    MonoBehaviourSingleton<BetterAudio>.Instance.PlayAtPoint(at, clip, BetterAudio.AudioSourceGroupType.InteractiveObjects, rolloff, ref options);
                     return;
                 }
             }

@@ -1,15 +1,19 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using Comfort.Common;
 using EFT;
 using EFT.Communications;
 using EFT.Hideout;
 using EFT.Interactive;
 using EFT.UI;
+using HarmonyLib;
 using JsonType;
-using Newtonsoft.Json;
-using SPT.Common.Http;
+using System.Text.Json.Serialization;
+using SPTushonka.Common.Http;
+using SPTushonka.Reflection.Il2Cpp;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -48,7 +52,7 @@ namespace HideoutExtensions
         internal static HashSet<string> RaidBuilt;
         internal static bool InRaidCopy => RaidBuilt != null;
 
-        internal sealed class Reply { [JsonProperty("ready")] public bool Ready { get; set; } [JsonProperty("spots")] public List<SpotInfo> Spots { get; set; } }
+        internal sealed class Reply { [JsonPropertyName("ready")] public bool Ready { get; set; } [JsonPropertyName("spots")] public List<SpotInfo> Spots { get; set; } }
 
         /// <summary>
         /// Every frame. Switched off (<paramref name="enabled"/> false), nothing new is set up, and what's built stays until
@@ -135,15 +139,19 @@ namespace HideoutExtensions
         private static float nextStyleLook;
         private static bool styleHooked;
 
-        internal static void PatchStyle(HarmonyLib.Harmony harmony)
+        internal static void PatchStyle()
         {
-            var set = HarmonyLib.AccessTools.Method(typeof(EFT.Hideout.HideoutCustomizationItemsInstaller), nameof(EFT.Hideout.HideoutCustomizationItemsInstaller.SetItem))
-                      ?? throw new MissingMethodException("HideoutCustomizationItemsInstaller", "SetItem");
-            harmony.Patch(set, postfix: new HarmonyLib.HarmonyMethod(typeof(Extensions), nameof(StyleSet)));
+            new StylePatch().Enable();
             styleHooked = true;
         }
 
-        private static void StyleSet() => styleChanged = 3;
+        private sealed class StylePatch : ModulePatch
+        {
+            protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(HideoutCustomizationItemsInstaller), nameof(HideoutCustomizationItemsInstaller.SetItem));
+
+            [PatchPostfix]
+            private static void Postfix() => styleChanged = 3;
+        }
 
         /// <summary>Asks the server again in a moment (after a build starts, for its finishing time).</summary>
         internal static void RefetchSoon() => refetchAt = Time.unscaledTime + 2;
@@ -204,7 +212,7 @@ namespace HideoutExtensions
             sites.Add(site);
             site.Update();
             Layout();
-            Plugin.Log.LogInfo($"'{spot.Name}' put in for this raid: {site.Room?.Size.x:0.#} x {site.Room?.Size.z:0.#} m.");
+            Plugin.Log.LogInfo($"'{spot.Name}' put in for this raid: {site.Room.Size.x:0.#} x {site.Room.Size.z:0.#} m.");
             return null;
         }
 
@@ -721,7 +729,7 @@ namespace HideoutExtensions
         {
             string json = RequestHandler.PostJson(Route, "{}");
             if (string.IsNullOrEmpty(json)) { Plugin.Log.LogWarning("The Hideout Extensions server mod didn't answer; is it installed?"); return null; }
-            return JsonConvert.DeserializeObject<Reply>(json);
+            return Json.Read<Reply>(json);
         }
 
         private static void Refetch()
@@ -884,7 +892,7 @@ namespace HideoutExtensions
                 if (locked != null) { NotificationManager.DisplayWarningNotification(locked); return; }
                 if (!cost.All(r => r.Fulfilled)) { NotificationManager.DisplayWarningNotification("You don't have everything it needs in your stash."); return; }
                 var handover = hideout.GetItemReferences(cost).Select(r => new ItemToHandover(r.Item, r.Count)).ToList();
-                hideout._session.StartImprovement(Spot.Id, EAreaType.Stash, handover);
+                hideout._session.StartImprovement(Spot.Id, EAreaType.Stash, handover.ToIl2CppList());
                 started = true;
                 Extensions.RefetchSoon();
                 NotificationManager.DisplayMessageNotification($"Building {Spot.Name}: ready in {Duration(Spot.BuildSeconds)}.");

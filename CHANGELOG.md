@@ -1,6 +1,15 @@
 # Changelog
 
-## 1.5.1
+## Unreleased
+
+Requires SPT 5.0.x: this version doesn't load on SPT 4.1.x. Install both the client and server parts.
+
+### Changed
+
+- Ported to SPT 5.0 (IL2CPP, BepInEx 6, .NET 10). The room, floor plan, area layout and settings files are in the same format as before.
+- For other mods: the names and signatures in `HideoutExtensionsApi` are the same, but a client mod that uses them has to be rebuilt for SPT 5.0.
+
+## 2.0.0
 
 Needs SPT 4.1.x. Install over 1.5.0 (client and server) and restart the SPT server; your rooms, floor plans and moved areas carry over.
 

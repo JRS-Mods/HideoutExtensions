@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using EFT;
 using EFT.Hideout;
+using Il2CppInterop.Runtime;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -104,7 +106,7 @@ namespace HideoutExtensions
             plain = ownPlain != null ? ownPlain : sample._defaultSprite ?? sample._backgroundImage.sprite;
             selected = ownSelected;
             areaScreen = UnityEngine.Object.FindObjectOfType<AreaScreenSubstrate>(true);
-            var go = new GameObject("Hideout extensions overview", typeof(RectTransform));
+            var go = new GameObject("Hideout extensions overview", Il2CppType.Of<RectTransform>());
             go.transform.SetParent(root, false);
             canvas = go.AddComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
@@ -128,7 +130,7 @@ namespace HideoutExtensions
         private static void Measure()
         {
             var sizes = new List<float>();
-            var corners = new Vector3[4];
+            var corners = new Il2CppStructArray<Vector3>(4);
             foreach (AreaIcon shown in areaIcons)
             {
                 if (shown == null || shown._backgroundImage == null || !shown._backgroundImage.isActiveAndEnabled) continue;
@@ -156,7 +158,7 @@ namespace HideoutExtensions
             var button = rect.gameObject.AddComponent<Button>();
             button.targetGraphic = image;
             button.transition = Selectable.Transition.None;
-            button.onClick.AddListener(() => Open(site, rect));
+            button.onClick.AddListener(new Action(() => Open(site, rect)));
             var label = Text(rect, "Time", 15, TextAlignmentOptions.Center);
             var lr = (RectTransform)label.transform;
             lr.anchorMin = new Vector2(.5f, 0); lr.anchorMax = new Vector2(.5f, 0); lr.anchoredPosition = new Vector2(0, -6); lr.sizeDelta = new Vector2(140, 22);
@@ -172,7 +174,7 @@ namespace HideoutExtensions
 
         private static RectTransform Child(Transform parent, string name, Vector2 size)
         {
-            var rect = (RectTransform)new GameObject(name, typeof(RectTransform)).transform;
+            var rect = (RectTransform)new GameObject(name, Il2CppType.Of<RectTransform>()).transform;
             rect.SetParent(parent, false);
             rect.sizeDelta = size;
             return rect;
@@ -221,7 +223,7 @@ namespace HideoutExtensions
                 image.color = new Color(.22f, .21f, .18f, 1);
                 var button = r.gameObject.AddComponent<Button>();
                 button.targetGraphic = image;
-                button.onClick.AddListener(() => click());
+                button.onClick.AddListener(click);
                 label = Text(r, "Label", 17, TextAlignmentOptions.Center);
                 var lr = (RectTransform)label.transform; lr.anchorMin = Vector2.zero; lr.anchorMax = Vector2.one; lr.offsetMin = lr.offsetMax = Vector2.zero;
                 label.text = name.ToUpperInvariant();

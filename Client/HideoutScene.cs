@@ -3,8 +3,10 @@ using System.Linq;
 using System.Reflection;
 using Comfort.Common;
 using HarmonyLib;
+using SPTushonka.Reflection.Patching;
 using EFT;
 using EFT.Hideout;
+using Il2CppInterop.Runtime;
 using UnityEngine;
 
 namespace HideoutExtensions
@@ -21,7 +23,10 @@ namespace HideoutExtensions
         private static GameObject style;
         private static float next;
 
-        internal static bool InRaid => Singleton<GameWorld>.Instantiated && !(Singleton<GameWorld>.Instance is HideoutGameWorld);
+        // The hideout's own world, not a raid's. Since 1.3.5 it's no HideoutGameWorld: it's known by its location.
+        internal static bool IsHideout(GameWorld world) => world != null && world.LocationId == "hideout";
+
+        internal static bool InRaid => Singleton<GameWorld>.Instantiated && !IsHideout(Singleton<GameWorld>.Instance);
 
         internal static GameObject Style
         {
@@ -66,19 +71,23 @@ namespace HideoutExtensions
         private static bool hooked;
         private static float nextScreen;
 
-        internal static void Patch(Harmony harmony)
+        internal static void Patch()
         {
-            MethodInfo show = AccessTools.GetDeclaredMethods(typeof(HideoutScreenRear))
-                .FirstOrDefault(m => m.Name == "Show" && m.GetParameters().Length >= 2 && m.GetParameters()[1].ParameterType == typeof(HideoutPlayerOwner))
-                ?? throw new MissingMethodException(nameof(HideoutScreenRear), "Show(AreaData[], HideoutPlayerOwner, ...)");
-            harmony.Patch(show, prefix: new HarmonyMethod(typeof(HideoutScene), nameof(Showing)));
+            new ShowPatch().Enable();
             hooked = true;
         }
 
-        private static void Showing(HideoutScreenRear __instance, HideoutPlayerOwner playerOwner)
+        private sealed class ShowPatch : ModulePatch
         {
-            screen = __instance;
-            if (playerOwner != null) owner = playerOwner;
+            protected override MethodBase GetTargetMethod() => AccessTools.GetDeclaredMethods(typeof(HideoutScreenRear))
+                .Find(m => m.Name == nameof(HideoutScreenRear.Show) && m.GetParameters().Length >= 2 && m.GetParameters()[1].ParameterType == typeof(HideoutPlayerOwner));
+
+            [PatchPrefix]
+            private static void Prefix(HideoutScreenRear __instance, HideoutPlayerOwner playerOwner)
+            {
+                screen = __instance;
+                if (playerOwner != null) owner = playerOwner;
+            }
         }
 
         /// <summary>The hideout's screen, once the game has shown it (kept, switched off or not), or null.</summary>
@@ -87,7 +96,7 @@ namespace HideoutExtensions
             get
             {
                 // Without the hook (the game changed): the old slow look.
-                if (screen == null && !hooked && !InRaid && Time.unscaledTime >= nextScreen) { nextScreen = Time.unscaledTime + 2; screen = UnityEngine.Object.FindObjectOfType<HideoutScreenRear>(true); }
+                if (screen == null && !hooked && !InRaid && Time.unscaledTime >= nextScreen) { nextScreen = Time.unscaledTime + 2; screen = UnityEngine.Object.FindAnyObjectByType(Il2CppType.Of<HideoutScreenRear>(), FindObjectsInactive.Include)?.TryCast<HideoutScreenRear>(); }
                 return screen;
             }
         }
@@ -97,7 +106,7 @@ namespace HideoutExtensions
         {
             get
             {
-                if (owner == null && !hooked && !InRaid && Time.unscaledTime >= nextScreen) { nextScreen = Time.unscaledTime + 2; owner = UnityEngine.Object.FindObjectOfType<HideoutPlayerOwner>(); }
+                if (owner == null && !hooked && !InRaid && Time.unscaledTime >= nextScreen) { nextScreen = Time.unscaledTime + 2; owner = UnityEngine.Object.FindAnyObjectByType<HideoutPlayerOwner>(); }
                 return owner;
             }
         }
@@ -119,7 +128,8 @@ namespace HideoutExtensions
             get
             {
                 if (InRaid) return false;
-                if (Singleton<GameWorld>.Instantiated && Singleton<GameWorld>.Instance is HideoutGameWorld world && world.MainPlayer != null && world.MainPlayer.gameObject.activeInHierarchy) return true;
+                var world = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance : null;
+                if (IsHideout(world) && world.MainPlayer != null && world.MainPlayer.gameObject.activeInHierarchy) return true;
                 HideoutScreenRear shown = Screen;
                 return shown != null && shown.isActiveAndEnabled;
             }

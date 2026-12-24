@@ -23,7 +23,7 @@ Hideout Extensions lets you build new rooms onto your hideout, move the hideout'
 
 ## Installing
 
-Needs **SPT 4.1.x**. No other mods are needed.
+Needs **SPT 5.0.x** (on SPT 4.1.x, use 1.5.1). No other mods are needed.
 
 1. Close the SPT server and the game.
 2. Extract the zip into your SPT folder (the one with `BepInEx` and `SPT_Runtime` in it), and merge the folders if asked.
@@ -258,23 +258,23 @@ Client mods talk to Hideout Extensions through `HideoutExtensionsApi` in `Hideou
 
    ```csharp
    using System.Runtime.CompilerServices;
-   using BepInEx.Bootstrap;
+   using BepInEx.Unity.IL2CPP;
 
    internal static class HideoutExtensionsLink
    {
-       internal static bool Present => Chainloader.PluginInfos.ContainsKey("jrs.hideoutextensions");
+       internal static bool Present => IL2CPPChainloader.Instance.Plugins.ContainsKey("jrs.hideoutextensions");
 
        [MethodImpl(MethodImplOptions.NoInlining)]
        internal static void Hook() { /* the calls below go in methods like this one */ }
    }
 
-   // In your plugin's Awake:
+   // In your plugin's Load:
    if (HideoutExtensionsLink.Present) HideoutExtensionsLink.Hook();
    ```
 
 ### Putting your own things in the rooms
 
-The rooms are built fresh every time the hideout loads. When a built room is ready, `RoomReady` is raised with that room, so subscribe once (in `Awake`) and add your things each time:
+The rooms are built fresh every time the hideout loads. When a built room is ready, `RoomReady` is raised with that room, so subscribe once (in `Load`) and add your things each time:
 
 ```csharp
 HideoutExtensionsApi.RoomReady += room =>

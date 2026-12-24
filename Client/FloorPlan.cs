@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Newtonsoft.Json;
+using System.Text.Json.Serialization;
 using UnityEngine;
 
 namespace HideoutExtensions
@@ -109,7 +109,7 @@ namespace HideoutExtensions
             var read = SaveFile.Read<Dictionary<string, RoomPlan>>(file, "the rooms stay as they are");
             if (read == null && System.IO.File.Exists(file)) return false;
             var fresh = Tidy(read ?? new Dictionary<string, RoomPlan>());
-            if (JsonConvert.SerializeObject(fresh) == JsonConvert.SerializeObject(plans)) return false;
+            if (Json.Write(fresh) == Json.Write(plans)) return false;
             plans = fresh;
             Plugin.Log.LogInfo($"Floor plan: changed by someone else; {plans.Count} room plan(s) now.");
             return true;
@@ -130,7 +130,7 @@ namespace HideoutExtensions
         public static Dictionary<string, RoomPlan> ForRaid()
         {
             Load();
-            return JsonConvert.DeserializeObject<Dictionary<string, RoomPlan>>(JsonConvert.SerializeObject(plans.Where(p => !p.Value.Empty).ToDictionary(p => p.Key, p => p.Value)));
+            return Json.Read<Dictionary<string, RoomPlan>>(Json.Write(plans.Where(p => !p.Value.Empty).ToDictionary(p => p.Key, p => p.Value)));
         }
 
         private static Dictionary<string, RoomPlan> Plans
@@ -189,14 +189,14 @@ namespace HideoutExtensions
         public static string Key(string spotId)
         {
             RoomPlan plan = For(spotId);
-            return plan == null ? "" : JsonConvert.SerializeObject(plan);
+            return plan == null ? "" : Json.Write(plan);
         }
 
-        public static string Snapshot() { Load(); return JsonConvert.SerializeObject(plans); }
+        public static string Snapshot() { Load(); return Json.Write(plans); }
 
         public static void Restore(string snapshot)
         {
-            plans = Tidy(JsonConvert.DeserializeObject<Dictionary<string, RoomPlan>>(snapshot) ?? new Dictionary<string, RoomPlan>());
+            plans = Tidy(Json.Read<Dictionary<string, RoomPlan>>(snapshot) ?? new Dictionary<string, RoomPlan>());
         }
 
         /// <summary>One of a room's own doors (from its spot) that you've taken out.</summary>
@@ -208,7 +208,7 @@ namespace HideoutExtensions
             try
             {
                 foreach (string empty in plans.Where(p => p.Value.Empty).Select(p => p.Key).ToList()) plans.Remove(empty);
-                SaveFile.Write(file, JsonConvert.SerializeObject(plans, Formatting.Indented));
+                SaveFile.Write(file, Json.Write(plans, true));
                 stamp.Took(file);
             }
             catch (Exception e) { Plugin.Log.LogWarning($"Couldn't save {file}: {e.Message}"); }
@@ -391,14 +391,21 @@ namespace HideoutExtensions
             z0 = Mathf.Max(0, Mathf.FloorToInt((a.y - origin.y) / Cell) - 1); z1 = Mathf.Min(nz - 1, Mathf.CeilToInt((b.y - origin.y) / Cell) + 1);
         }
 
-        private Vector2 Centre(int x, int z) => origin + new Vector2((x + .5f) * Cell, (z + .5f) * Cell);
+        // Field by field, here and wherever every cell's gone through: Unity's own vector maths is a call into the game each time.
+        private Vector2 Centre(int x, int z) => new Vector2 { x = origin.x + (x + .5f) * Cell, y = origin.y + (z + .5f) * Cell };
+
+        private float SqrDistance(int x, int z, Vector2 to)
+        {
+            Vector2 c = Centre(x, z);
+            return (c.x - to.x) * (c.x - to.x) + (c.y - to.y) * (c.y - to.y);
+        }
 
         public bool Blocked(Vector2 p, float radius)
         {
             CellsOver(p - Vector2.one * radius, p + Vector2.one * radius, out int x0, out int z0, out int x1, out int z1);
             for (int z = z0; z <= z1; z++)
                 for (int x = x0; x <= x1; x++)
-                    if (blocked[z * nx + x] && (Centre(x, z) - p).sqrMagnitude <= radius * radius) return true;
+                    if (blocked[z * nx + x] && SqrDistance(x, z, p) <= radius * radius) return true;
             return false;
         }
 
@@ -433,14 +440,18 @@ namespace HideoutExtensions
                 regions.Add(r);
                 region[start] = regions.Count;
                 queue.Enqueue(start);
-                Vector2 sum = Vector2.zero;
+                float sumX = 0, sumZ = 0;
+                Vector2 min = r.Min, max = r.Max;
                 while (queue.Count > 0)
                 {
                     int i = queue.Dequeue();
                     r.Cells.Add(i);
                     Vector2 c = Centre(i % nx, i / nx);
-                    sum += c;
-                    r.Min = Vector2.Min(r.Min, c); r.Max = Vector2.Max(r.Max, c);
+                    sumX += c.x; sumZ += c.y;
+                    if (c.x < min.x) min.x = c.x;
+                    if (c.y < min.y) min.y = c.y;
+                    if (c.x > max.x) max.x = c.x;
+                    if (c.y > max.y) max.y = c.y;
                     int x = i % nx, z = i / nx;
                     void Visit(int cx, int cz)
                     {
@@ -453,8 +464,9 @@ namespace HideoutExtensions
                     Visit(x + 1, z); Visit(x - 1, z); Visit(x, z + 1); Visit(x, z - 1);
                 }
                 // The middle: the region's own cell nearest its average (an L-shaped room's average can be outside it).
-                Vector2 mean = sum / r.Cells.Count;
-                int nearest = r.Cells.OrderBy(i => (Centre(i % nx, i / nx) - mean).sqrMagnitude).First();
+                r.Min = min; r.Max = max;
+                var mean = new Vector2(sumX / r.Cells.Count, sumZ / r.Cells.Count);
+                int nearest = r.Cells.OrderBy(i => SqrDistance(i % nx, i / nx, mean)).First();
                 r.Middle = Centre(nearest % nx, nearest / nx);
             }
             regionOf = region;

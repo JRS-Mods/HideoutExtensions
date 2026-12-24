@@ -6,7 +6,8 @@ using BepInEx.Configuration;
 using Comfort.Common;
 using EFT;
 using EFT.Hideout;
-using Newtonsoft.Json;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
+using SPTushonka.Reflection.Il2Cpp;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -384,17 +385,14 @@ namespace HideoutExtensions
                     }
                 }
             // The game's culling keeps where its lights and objects are.
-            if (CullingManager.Instance != null)
+            int parts = area.transform.childCount;
+            if (home.Culled == null || (moving != area && !shownElsewhere.ContainsKey(area)) || home.CulledParts != parts)
             {
-                int parts = area.transform.childCount;
-                if (home.Culled == null || (moving != area && !shownElsewhere.ContainsKey(area)) || home.CulledParts != parts)
-                {
-                    home.Culled = area.GetComponentsInChildren<CullingObject>(true);
-                    home.CulledParts = parts;
-                }
-                foreach (CullingObject culled in home.Culled)
-                    if (culled != null) try { CullingManager.Instance.UpdateSphere(culled); } catch (Exception) { }
+                home.Culled = area.GetComponentsInChildren<CullingObject>(true);
+                home.CulledParts = parts;
             }
+            foreach (CullingObject culled in home.Culled)
+                if (culled != null) try { ObjectCulling.Culling.Changed(culled); } catch (Exception) { }
             Physics.SyncTransforms();
         }
 
@@ -412,23 +410,24 @@ namespace HideoutExtensions
         private static void Pick()
         {
             if (EventSystem.current == null) return;
-            var hits = new List<RaycastResult>();
-            EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = Input.mousePosition }, hits);
+            var results = new Il2CppSystem.Collections.Generic.List<RaycastResult>();
+            EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = Input.mousePosition }, results);
+            List<GameObject> hits = results.ToManagedList().Select(r => r.gameObject).Where(g => g != null).ToList();
             // Another mod's thing first: its icon may be a copy of an area's (the kennel's is the Rest Space's).
             things.RemoveAll(t => t.Icon == null || t.Root == null);
             foreach (GameObject gone in unmovable.Keys.Where(k => k == null).ToList()) unmovable.Remove(gone);
             // Only what's on top counts: an icon behind an open area panel (under the item you right-click to examine in its
             // requirements, say) isn't picked up. The first small piece of UI that isn't an icon stops the look further down.
             // An open area panel (the kennel's too) under the mouse: right-click there is the game's (examining an item).
-            if (hits.Any(h => h.gameObject != null && h.gameObject.GetComponentInParent<AreaScreenSubstrate>() != null)) return;
-            int top = hits.FindIndex(h => h.gameObject != null && !IsIcon(h.gameObject) && !Huge(h.gameObject));
+            if (hits.Any(h => h.GetComponentInParent<AreaScreenSubstrate>() != null)) return;
+            int top = hits.FindIndex(h => !IsIcon(h) && !Huge(h));
             if (top >= 0) hits.RemoveRange(top, hits.Count - top);
-            MovableThing picked = hits.Where(h => h.gameObject != null)
-                .Select(h => things.FirstOrDefault(t => h.gameObject.transform.IsChildOf(t.Icon.transform))).FirstOrDefault(t => t != null);
+            MovableThing picked = hits
+                .Select(h => things.FirstOrDefault(t => h.transform.IsChildOf(t.Icon.transform))).FirstOrDefault(t => t != null);
             // Another mod's icon that moves nothing (a copy of an area's icon for something not yet built, say).
             foreach (GameObject dead in unmovable.Keys.Where(k => k == null).ToList()) unmovable.Remove(dead);
-            string refused = hits.Where(h => h.gameObject != null)
-                .Select(h => unmovable.FirstOrDefault(u => h.gameObject.transform.IsChildOf(u.Key.transform)).Value).FirstOrDefault(r => r != null);
+            string refused = hits
+                .Select(h => unmovable.FirstOrDefault(u => h.transform.IsChildOf(u.Key.transform)).Value).FirstOrDefault(r => r != null);
             if (picked == null && refused != null)
             {
                 EFT.Communications.NotificationManager.DisplayWarningNotification(refused);
@@ -436,7 +435,7 @@ namespace HideoutExtensions
             }
             if (picked != null)
             {
-                AreaIcon pickedIcon = hits.Select(h => h.gameObject.GetComponentInParent<AreaIcon>()).FirstOrDefault(i => i != null);
+                AreaIcon pickedIcon = hits.Select(h => h.GetComponentInParent<AreaIcon>()).FirstOrDefault(i => i != null);
                 void BeginThing()
                 {
                     if (picked.Root == null) return;
@@ -447,7 +446,7 @@ namespace HideoutExtensions
                 if (MayMove(picked.Name ?? picked.Root.name, BeginThing)) BeginThing();
                 return;
             }
-            AreaIcon icon = hits.Select(h => h.gameObject != null ? h.gameObject.GetComponentInParent<AreaIcon>() : null).FirstOrDefault(i => i != null && i.Data != null);
+            AreaIcon icon = hits.Select(h => h.GetComponentInParent<AreaIcon>()).FirstOrDefault(i => i != null && i.Data != null);
             // Not an icon: single things are moved in decor mode.
             if (icon == null) return;
             HideoutArea area = Areas().FirstOrDefault(a => a != null && a.Data != null && a.Data.Template.Type == icon.Data.Template.Type);
@@ -605,7 +604,7 @@ namespace HideoutExtensions
         private static bool Huge(GameObject go)
         {
             if (!(go.transform is RectTransform r)) return false;
-            var corners = new Vector3[4];
+            var corners = new Il2CppStructArray<Vector3>(4);
             r.GetWorldCorners(corners);
             Canvas canvas = go.GetComponentInParent<Canvas>();
             Camera cam = canvas == null || canvas.rootCanvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.rootCanvas.worldCamera;
@@ -826,7 +825,7 @@ namespace HideoutExtensions
         private static void Save()
         {
             if (file == null) return;
-            SaveFile.Write(file, JsonConvert.SerializeObject(layout, Formatting.Indented));
+            SaveFile.Write(file, Json.Write(layout, true));
             stamp.Took(file);
         }
 

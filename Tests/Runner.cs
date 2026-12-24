@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.Loader;
 
 namespace HideoutExtensions.Tests
 {
@@ -31,20 +32,16 @@ namespace HideoutExtensions.Tests
     /// <summary>Runs every [Test] method (or those whose name contains an argument) and says what passed and failed.</summary>
     internal static class Runner
     {
-        private static string Spt => Environment.GetEnvironmentVariable("SPT_PATH") ?? @"F:\SPT";
-
         private static int Main(string[] args)
         {
-            // The game's assemblies aren't copied next to the tests: they're loaded from the SPT folder.
+            string bepInEx = Path.GetFullPath(Path.Combine(Environment.GetEnvironmentVariable("SPT_PATH") ?? throw new InvalidOperationException("Set SPT_PATH to the SPT folder."), "BepInEx"));
+            // unity-libs comes first: Unity's own managed assemblies, whose maths runs here. The interop ones call into the game.
             string[] folders =
             {
-                Path.Combine(Spt, "EscapeFromTarkov_Data", "Managed"), Path.Combine(Spt, "BepInEx", "core"), Path.Combine(Spt, "BepInEx", "plugins", "spt"),
+                Path.Combine(bepInEx, "unity-libs"), Path.Combine(bepInEx, "interop"), Path.Combine(bepInEx, "core"), Path.Combine(bepInEx, "plugins", "sptushonka"),
             };
-            AppDomain.CurrentDomain.AssemblyResolve += (_, e) =>
-            {
-                string file = new AssemblyName(e.Name).Name + ".dll";
-                return folders.Select(f => Path.Combine(f, file)).Where(File.Exists).Select(Assembly.LoadFrom).FirstOrDefault();
-            };
+            AssemblyLoadContext.Default.Resolving += (context, name) =>
+                folders.Select(f => Path.Combine(f, name.Name + ".dll")).Where(File.Exists).Select(context.LoadFromAssemblyPath).FirstOrDefault();
             return Run(args);
         }
 

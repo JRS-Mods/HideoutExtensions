@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using EFT;
 using UnityEngine;
+using UnityEngine.Bindings;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 
@@ -331,20 +332,10 @@ namespace HideoutExtensions
                 source.streams = new byte[streamCount][];
                 source.strides = new int[streamCount];
                 for (int s = 0; s < streamCount; s++)
-                    using (GraphicsBuffer buffer = mesh.GetVertexBuffer(s) ?? throw new InvalidOperationException($"{mesh.name} has no vertex buffer {s} on the graphics card"))
-                    {
-                        source.strides[s] = buffer.stride;
-                        source.streams[s] = new byte[buffer.count * buffer.stride];
-                        buffer.GetData(source.streams[s]);
-                    }
-                int[] all;
-                using (GraphicsBuffer buffer = mesh.GetIndexBuffer() ?? throw new InvalidOperationException($"{mesh.name} has no index buffer on the graphics card"))
-                {
-                    var bytes = new byte[buffer.count * buffer.stride];
-                    buffer.GetData(bytes);
-                    all = new int[buffer.count];
-                    for (int i = 0; i < all.Length; i++) all[i] = buffer.stride == 2 ? BitConverter.ToUInt16(bytes, i * 2) : (int)BitConverter.ToUInt32(bytes, i * 4);
-                }
+                    source.streams[s] = Bytes(Mesh.GetVertexBufferImpl_Injected(mesh.m_CachedPtr, s), $"{mesh.name}'s vertex buffer {s}", out source.strides[s]);
+                byte[] bytes = Bytes(Mesh.GetIndexBufferImpl_Injected(mesh.m_CachedPtr), $"{mesh.name}'s index buffer", out int size);
+                var all = new int[bytes.Length / size];
+                for (int i = 0; i < all.Length; i++) all[i] = size == 2 ? BitConverter.ToUInt16(bytes, i * 2) : (int)BitConverter.ToUInt32(bytes, i * 4);
                 source.subMeshes = new SubMeshDescriptor[mesh.subMeshCount];
                 source.indices = new int[mesh.subMeshCount][];
                 for (int i = 0; i < mesh.subMeshCount; i++)
@@ -355,6 +346,26 @@ namespace HideoutExtensions
                     for (int k = 0; k < sub.indexCount; k++) source.indices[i][k] = sub.baseVertex + all[sub.indexStart + k];
                 }
                 return source;
+            }
+
+            // Straight from the engine's buffer. Mesh.GetVertexBuffer and GetIndexBuffer crash the game: the interop's versions
+            // wrap the engine's pointer as if it were an IL2CPP object.
+            private static unsafe byte[] Bytes(IntPtr buffer, string what, out int stride)
+            {
+                if (buffer == IntPtr.Zero) throw new InvalidOperationException(what + " isn't on the graphics card");
+                try
+                {
+                    stride = GraphicsBuffer.get_stride_Injected(buffer);
+                    var bytes = new byte[GraphicsBuffer.get_count_Injected(buffer) * stride];
+                    if (bytes.Length == 0) throw new InvalidOperationException(what + " is empty");
+                    fixed (byte* p = bytes)
+                    {
+                        var span = new ManagedSpanWrapper(p, bytes.Length);
+                        GraphicsBuffer.InternalGetData_Injected(buffer, ref span, 0, 0, bytes.Length, 1);
+                    }
+                    return bytes;
+                }
+                finally { GraphicsBuffer.DestroyBuffer_Injected(buffer); }
             }
 
             /// <summary>
@@ -387,7 +398,7 @@ namespace HideoutExtensions
                     position = Array.FindIndex(source.attributes, a => a.attribute == VertexAttribute.Position);
                     if (position < 0) throw new InvalidOperationException("a mesh without positions");
                     var value = new float[4];
-                    for (int v = 0; v < count; v++) { Decode(position, v, value); positions.Add(new Vector3(value[0], value[1], value[2])); }
+                    for (int v = 0; v < count; v++) { Decode(position, v, value); positions.Add(new Vector3 { x = value[0], y = value[1], z = value[2] }); }
                 }
 
                 private struct Point { public Vector3 At, Weight; }
@@ -404,9 +415,8 @@ namespace HideoutExtensions
                         for (int t = 0; t + 2 < list.Count; t += 3)
                         {
                             int i0 = list[t], i1 = list[t + 1], i2 = list[t + 2];
-                            Vector3 a = toBox.MultiplyPoint3x4(positions[i0]), b = toBox.MultiplyPoint3x4(positions[i1]), c = toBox.MultiplyPoint3x4(positions[i2]);
-                            Vector3 min = Vector3.Min(a, Vector3.Min(b, c)), max = Vector3.Max(a, Vector3.Max(b, c));
-                            if (max.x <= -half.x || min.x >= half.x || max.y <= -half.y || min.y >= half.y || max.z <= -half.z || min.z >= half.z)
+                            Vector3 a = Place(toBox, positions[i0]), b = Place(toBox, positions[i1]), c = Place(toBox, positions[i2]);
+                            if (Clear(a.x, b.x, c.x, half.x) || Clear(a.y, b.y, c.y, half.y) || Clear(a.z, b.z, c.z, half.z))
                             {
                                 kept.Add(i0); kept.Add(i1); kept.Add(i2);
                                 continue;
@@ -431,6 +441,17 @@ namespace HideoutExtensions
                     }
                     return changed;
                 }
+
+                // Plain floats: these run for every triangle, and Unity's vector maths is a call into the game each time.
+                private static Vector3 Place(in Matrix4x4 m, Vector3 p) => new Vector3
+                {
+                    x = m.m00 * p.x + m.m01 * p.y + m.m02 * p.z + m.m03,
+                    y = m.m10 * p.x + m.m11 * p.y + m.m12 * p.z + m.m13,
+                    z = m.m20 * p.x + m.m21 * p.y + m.m22 * p.z + m.m23,
+                };
+
+                private static bool Clear(float a, float b, float c, float half) =>
+                    (a <= -half && b <= -half && c <= -half) || (a >= half && b >= half && c >= half);
 
                 // The part of the polygon where sign * coordinate >= limit.
                 private static List<Point> Clip(List<Point> polygon, int axis, float sign, float limit)
@@ -548,7 +569,7 @@ namespace HideoutExtensions
                 [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
                 private static ushort ToHalf(float value) => Mathf.FloatToHalf(value);
 
-                public Mesh Build(string name)
+                public unsafe Mesh Build(string name)
                 {
                     IndexFormat format = count > 65535 ? IndexFormat.UInt32 : source.indexFormat;
                     var mesh = new Mesh { name = name, indexFormat = format };
@@ -556,7 +577,11 @@ namespace HideoutExtensions
                     for (int s = 0; s < data.Length; s++)
                     {
                         if (mesh.GetVertexBufferStride(s) != source.strides[s]) { UnityEngine.Object.Destroy(mesh); throw new InvalidOperationException($"{name}: vertex layout came back different"); }
-                        mesh.SetVertexBufferData(data[s], 0, 0, count * source.strides[s], s);
+                        fixed (byte* p = data[s])
+                        {
+                            var span = new ManagedSpanWrapper(p, data[s].Length);
+                            Mesh.InternalSetVertexBufferDataFromArray_Injected(mesh.m_CachedPtr, s, ref span, 0, 0, count * source.strides[s], 1, MeshUpdateFlags.Default);
+                        }
                     }
                     int total = triangles.Sum(t => t.Count);
                     mesh.SetIndexBufferParams(total, format);
@@ -566,19 +591,25 @@ namespace HideoutExtensions
                     {
                         var all = new ushort[total];
                         for (int s = 0; s < triangles.Length; s++) { starts[s] = start; foreach (int i in triangles[s]) all[start++] = (ushort)i; }
-                        mesh.SetIndexBufferData(all, 0, 0, total);
+                        fixed (ushort* p = all) SetIndices(mesh, p, total, sizeof(ushort));
                     }
                     else
                     {
                         var all = new int[total];
                         for (int s = 0; s < triangles.Length; s++) { starts[s] = start; foreach (int i in triangles[s]) all[start++] = i; }
-                        mesh.SetIndexBufferData(all, 0, 0, total);
+                        fixed (int* p = all) SetIndices(mesh, p, total, sizeof(int));
                     }
                     mesh.subMeshCount = triangles.Length;
                     for (int s = 0; s < triangles.Length; s++) mesh.SetSubMesh(s, new SubMeshDescriptor(starts[s], triangles[s].Count, source.subMeshes[s].topology));
                     mesh.RecalculateBounds();
                     mesh.UploadMeshData(false);
                     return mesh;
+                }
+
+                private static unsafe void SetIndices(Mesh mesh, void* indices, int count, int size)
+                {
+                    var span = new ManagedSpanWrapper(indices, count * size);
+                    Mesh.InternalSetIndexBufferDataFromArray_Injected(mesh.m_CachedPtr, ref span, 0, 0, count, size, MeshUpdateFlags.Default);
                 }
             }
         }

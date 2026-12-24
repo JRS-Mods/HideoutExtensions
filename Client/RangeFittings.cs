@@ -1,13 +1,15 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 using EFT;
 using EFT.Hideout;
 using EFT.Interactive;
 using EFT.UI;
 using EFT.Hideout.ShootingRange;
+using Il2CppInterop.Runtime;
+using Il2CppSystem.Threading;
+using SPTushonka.Reflection.Il2Cpp;
 using TMPro;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -56,7 +58,7 @@ namespace HideoutExtensions
 
         internal static TextMeshPro Label(Transform shell, TMP_FontAsset font, string words, Vector3 at, Quaternion turn, float width, float height)
         {
-            var go = new GameObject("Extension range mark " + words, typeof(RectTransform));
+            var go = new GameObject("Extension range mark " + words, Il2CppType.Of<RectTransform>());
             go.transform.SetParent(shell, false);
             go.transform.SetPositionAndRotation(at, turn);
             var text = go.AddComponent<TextMeshPro>();
@@ -116,9 +118,9 @@ namespace HideoutExtensions
             // The range's own targets, out of the way unless they're wanted.
             bool up = choice == AllTargets || choice == OwnTargets;
             foreach (PopperTarget popper in UnityEngine.Object.FindObjectsOfType<PopperTarget>())
-                if (popper.GetComponentInParent<LiveTargets>() == null) LiveTargets.Set(popper, up, true, default);
+                if (popper.GetComponentInParent<LiveTargets>() == null) LiveTargets.Set(popper, up, true, CancellationToken.None);
             foreach (RailTarget rail in UnityEngine.Object.FindObjectsOfType<RailTarget>())
-                if (rail.GetComponentInParent<LiveTargets>() == null) LiveTargets.Set(rail, up, true, default);
+                if (rail.GetComponentInParent<LiveTargets>() == null) LiveTargets.Set(rail, up, true, CancellationToken.None);
             if (chosen != null) chosen.text = Name(choice);
             Plugin.Log.LogInfo("Shooting range: " + Name(choice) + ".");
         }
@@ -134,7 +136,7 @@ namespace HideoutExtensions
         private static void Add(AvailableInteractionState state, int choice)
         {
             int picked = choice;
-            state.Actions.Add(new InteractionAction { Name = (Selected == choice ? "> " : "") + Name(choice), Action = () => Select(picked) });
+            state.Actions.Add(new InteractionAction { Name = (Selected == choice ? "> " : "") + Name(choice), Action = new Action(() => Select(picked)) });
         }
 
         /// <summary>The sign on the firing line, and what you look at to get its prompt.</summary>
@@ -184,6 +186,8 @@ namespace HideoutExtensions
     /// </summary>
     internal sealed class LiveTargets : MonoBehaviour
     {
+        public LiveTargets(IntPtr pointer) : base(pointer) { }
+
         private const int BackAfterMs = 4000;
         internal int Distance;
         private readonly CancellationTokenSource cancel = new CancellationTokenSource();
@@ -228,8 +232,8 @@ namespace HideoutExtensions
         {
             try
             {
-                if (up) await target.Unfold(mute, token);
-                else await target.Fold(mute, token);
+                if (up) await target.Unfold(mute, token).AsManaged();
+                else await target.Fold(mute, token).AsManaged();
             }
             catch (OperationCanceledException) { }
             catch (Exception e) { Plugin.Log.LogWarning("A range target didn't move: " + e.Message); }
@@ -244,10 +248,10 @@ namespace HideoutExtensions
             if (!Wanted || !down.Add(target)) return;
             try
             {
-                if (segment == HideoutTargetBallisticCollider.MISS_SHOT_TARGET) { await target.Rocking(cancel.Token); return; }
-                await target.Fold(false, cancel.Token);
-                await Task.Delay(BackAfterMs, cancel.Token);
-                if (Wanted) await target.Unfold(false, cancel.Token);
+                if (segment == HideoutTargetBallisticCollider.MISS_SHOT_TARGET) { await target.Rocking(cancel.Token).AsManaged(); return; }
+                await target.Fold(false, cancel.Token).AsManaged();
+                await Task.Delay(BackAfterMs);
+                if (this != null && Wanted) await target.Unfold(false, cancel.Token).AsManaged();
             }
             catch (OperationCanceledException) { }
             catch (Exception e) { Plugin.Log.LogWarning("A range target failed: " + e.Message); }

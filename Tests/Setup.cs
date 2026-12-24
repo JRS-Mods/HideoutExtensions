@@ -5,7 +5,6 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using BepInEx.Logging;
-using Newtonsoft.Json;
 
 namespace HideoutExtensions.Tests
 {
@@ -16,6 +15,7 @@ namespace HideoutExtensions.Tests
 
         private sealed class Listener : ILogListener
         {
+            public LogLevel LogLevelFilter => LogLevel.All;
             public void LogEvent(object sender, LogEventArgs e) => Logged.Add($"{e.Level}: {e.Data}");
             public void Dispose() { }
         }
@@ -32,7 +32,7 @@ namespace HideoutExtensions.Tests
         /// <summary>Every spot file the mod ships, read as the client reads the server's answer.</summary>
         public static List<SpotInfo> ShippedSpots() =>
             Directory.GetFiles(Path.Combine(Root, "spots"), "*.json").OrderBy(f => f, StringComparer.Ordinal)
-                .Select(f => JsonConvert.DeserializeObject<SpotInfo>(File.ReadAllText(f))).ToList();
+                .Select(f => Json.Read<SpotInfo>(File.ReadAllText(f))).ToList();
 
         private static IList Sites => (IList)Field(typeof(Extensions), "sites");
 

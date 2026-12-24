@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Linq;
-using Newtonsoft.Json;
 using UnityEngine;
 
 namespace HideoutExtensions.Tests
@@ -173,7 +172,7 @@ namespace HideoutExtensions.Tests
         [Test]
         private static void SnapshotPlansAreMadeWhole()
         {
-            var plans = JsonConvert.DeserializeObject<Dictionary<string, RoomPlan>>("{\"a\":{\"Arches\":null,\"Walls\":null,\"Doors\":null,\"Removed\":null},\"b\":null}");
+            var plans = Json.Read<Dictionary<string, RoomPlan>>("{\"a\":{\"Arches\":null,\"Walls\":null,\"Doors\":null,\"Removed\":null},\"b\":null}");
             FloorPlan.UseRaidPlans(plans);
             Assert.False(plans.ContainsKey("b"), "a missing plan is dropped");
             Assert.NotNull(plans["a"].Walls, "walls");
@@ -192,7 +191,7 @@ namespace HideoutExtensions.Tests
                 Doors = { new PlanDoor { Id = "d", Host = FloorPlan.ThroughHost, X = 1, Y = .5f, Z = 2, Facing = 270, Depth = .6f, Open = true, Width = 3 } },
                 Removed = { "opening" },
             };
-            var back = JsonConvert.DeserializeObject<RoomPlan>(JsonConvert.SerializeObject(plan));
+            var back = Json.Read<RoomPlan>(Json.Write(plan));
             Assert.Equal(FloorPlan.ArchWall, back.Arch(1), "arch");
             Assert.Equal(FloorPlan.ArchKeep, back.Arch(0), "an arch not in the plan stands as built");
             Assert.True(back.Walls[0].IsArch, "arch piece");
@@ -200,7 +199,7 @@ namespace HideoutExtensions.Tests
             Assert.Near(3, back.Doors[0].W, 0, "width");
             Assert.Near(FloorPlan.DoorHeight, new PlanDoor().H, 0, "a door's height when none is given");
             Assert.Equal("opening", back.Removed.Single(), "removed");
-            Assert.False(JsonConvert.SerializeObject(plan).Contains("IsArch"), "derived values aren't saved");
+            Assert.False(Json.Write(plan).Contains("IsArch"), "derived values aren't saved");
         }
     }
 }

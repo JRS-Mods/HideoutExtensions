@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using EFT.Hideout;
 using EFT.Interactive;
 using HarmonyLib;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace HideoutExtensions
@@ -44,11 +46,14 @@ namespace HideoutExtensions
         private static readonly List<Light> extras = new List<Light>();
         private static ELightingLevel? level;
 
-        internal static void Patch(Harmony harmony)
+        internal static void Patch() => new SwitchPatch().Enable();
+
+        private sealed class SwitchPatch : ModulePatch
         {
-            var set = AccessTools.Method(typeof(HideoutController), nameof(HideoutController.SetLightLevel), new[] { typeof(ELightingLevel) })
-                      ?? throw new MissingMethodException(nameof(HideoutController), "SetLightLevel(ELightingLevel)");
-            harmony.Patch(set, postfix: new HarmonyMethod(typeof(Lighting), nameof(Switched)));
+            protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(HideoutController), nameof(HideoutController.SetLightLevel), new[] { typeof(ELightingLevel) });
+
+            [PatchPostfix]
+            private static void Postfix(ELightingLevel level) => Switched(level);
         }
 
         private static void Switched(ELightingLevel level)

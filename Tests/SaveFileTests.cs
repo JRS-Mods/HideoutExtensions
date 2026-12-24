@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using Newtonsoft.Json;
 
 namespace HideoutExtensions.Tests
 {
@@ -20,7 +19,7 @@ namespace HideoutExtensions.Tests
         {
             string path = Fresh("roundtrip");
             var plans = new Dictionary<string, AreaMover.Placement> { ["Gym"] = new AreaMover.Placement { X = 1.5f, Z = -2, Yaw = 90 } };
-            SaveFile.Write(path, JsonConvert.SerializeObject(plans));
+            SaveFile.Write(path, Json.Write(plans));
             var read = SaveFile.Read<Dictionary<string, AreaMover.Placement>>(path, "test");
             Assert.Near(1.5f, read["Gym"].X, 0, "x");
             Assert.Near(90, read["Gym"].Yaw, 0, "yaw");

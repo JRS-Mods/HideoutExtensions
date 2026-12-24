@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using BepInEx.Configuration;
+using BepInEx.Unity.IL2CPP.Configuration;
 using EFT.Communications;
 using EFT.Hideout;
 using TMPro;
@@ -1492,9 +1493,9 @@ namespace HideoutExtensions
                     v.Add((n - u - w) / 2); v.Add((n + u - w) / 2); v.Add((n + u + w) / 2); v.Add((n - u + w) / 2);
                     tris.AddRange(new[] { start, start + 1, start + 2, start, start + 2, start + 3 });
                 }
-                cube.SetVertices(v);
-                cube.SetTriangles(tris, 0);
-                cube.SetColors(Enumerable.Repeat(Color.white, v.Count).ToList());
+                cube.SetVertices(v.ToArray());
+                cube.SetTriangles(tris.ToArray(), 0);
+                cube.SetColors(Enumerable.Repeat(Color.white, v.Count).ToArray());
                 cube.RecalculateNormals();
                 cube.RecalculateBounds();
                 return true;

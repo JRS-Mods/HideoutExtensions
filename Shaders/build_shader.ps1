@@ -1,5 +1,5 @@
 # Builds ..\Client\hideoutextensions.bundle (the overview cap shader) with the Unity version the game runs on.
-param([string] $Unity = 'C:\Program Files\Unity\Hub\Editor\2022.3.43f1\Editor\Unity.exe',
+param([string] $Unity = 'C:\Program Files\Unity\Hub\Editor\6000.5.7f1\Editor\Unity.exe',
       [string] $Project = (Join-Path $env:TEMP 'HideoutExtensionsShaders'))
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force (Join-Path $Project 'Assets\Editor') | Out-Null

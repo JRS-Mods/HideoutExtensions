@@ -1,6 +1,7 @@
 using System.IO;
 using System.Linq;
 using EFT.Hideout;
+using Il2CppInterop.Runtime;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -27,7 +28,7 @@ namespace HideoutExtensions
         /// <summary>A canvas over the whole screen, scaled as the game's 1920 x 1080 screens are.</summary>
         public static GameObject Overlay(string name, int order)
         {
-            var go = new GameObject(name, typeof(RectTransform));
+            var go = new GameObject(name, Il2CppType.Of<RectTransform>());
             var canvas = go.AddComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             canvas.sortingOrder = order;
@@ -37,7 +38,7 @@ namespace HideoutExtensions
             scaler.matchWidthOrHeight = .5f;
             go.AddComponent<GraphicRaycaster>();
             // A see-through screen over the game, so its clicks don't select or open anything.
-            var screen = new GameObject("Screen", typeof(RectTransform)).GetComponent<RectTransform>();
+            var screen = new GameObject("Screen", Il2CppType.Of<RectTransform>()).GetComponent<RectTransform>();
             screen.SetParent(go.transform, false);
             screen.anchorMin = Vector2.zero; screen.anchorMax = Vector2.one; screen.offsetMin = screen.offsetMax = Vector2.zero;
             screen.gameObject.AddComponent<Image>().color = new Color(0, 0, 0, .001f);
@@ -47,7 +48,7 @@ namespace HideoutExtensions
         /// <summary>A rectangle hung from <paramref name="anchor"/> by its top middle.</summary>
         public static RectTransform Rect(Transform parent, string name, Vector2 anchor, Vector2 position, Vector2 size)
         {
-            var rect = new GameObject(name, typeof(RectTransform)).GetComponent<RectTransform>();
+            var rect = new GameObject(name, Il2CppType.Of<RectTransform>()).GetComponent<RectTransform>();
             rect.SetParent(parent, false);
             rect.anchorMin = rect.anchorMax = anchor; rect.pivot = new Vector2(.5f, 1);
             rect.anchoredPosition = position; rect.sizeDelta = size;
@@ -57,7 +58,7 @@ namespace HideoutExtensions
         /// <summary>Text filling its parent.</summary>
         public static TextMeshProUGUI Label(Transform parent, string text, float size, TextAlignmentOptions align = TextAlignmentOptions.Center)
         {
-            var rect = new GameObject("Label", typeof(RectTransform)).GetComponent<RectTransform>();
+            var rect = new GameObject("Label", Il2CppType.Of<RectTransform>()).GetComponent<RectTransform>();
             rect.SetParent(parent, false);
             rect.anchorMin = Vector2.zero; rect.anchorMax = Vector2.one; rect.offsetMin = rect.offsetMax = Vector2.zero;
             var label = rect.gameObject.AddComponent<TextMeshProUGUI>();

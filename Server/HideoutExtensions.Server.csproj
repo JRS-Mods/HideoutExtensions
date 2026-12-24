@@ -1,28 +1,72 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>HideoutExtensions.Server</AssemblyName>
+    <RootNamespace>HideoutExtensions.Server</RootNamespace>
+    <Version>2.0.0</Version>
     <Authors>JRS</Authors>
     <Company>JRS</Company>
-    <Copyright>Copyright Â© 2026 JRS</Copyright>
-    <RootNamespace>HideoutExtensions.Server</RootNamespace>
-    <Version>1.5.1</Version>
+    <Copyright>Copyright © 2026 JRS</Copyright>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <DebugType>none</DebugType>
-    <SPTPath Condition="'$(SPTPath)' == ''">F:\SPT</SPTPath>
-    <Runtime>$(SPTPath)\SPT_Runtime</Runtime>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <TarkovDir Condition="'$(TarkovDir)' == ''">$(MSBuildProjectDirectory)\..\..\..\SPT 5</TarkovDir>
+    <DeployToGame Condition="'$(DeployToGame)' == ''">false</DeployToGame>
   </PropertyGroup>
 
   <ItemGroup>
-    <Reference Include="SPTarkov.DI" HintPath="$(Runtime)\SPTarkov.DI.dll" Private="false" />
-    <Reference Include="SPTarkov.Server.Core" HintPath="$(Runtime)\SPTarkov.Server.Core.dll" Private="false" />
-    <Reference Include="SPTarkov.Common" HintPath="$(Runtime)\SPTarkov.Common.dll" Private="false" />
-    <Reference Include="SPTarkov.Reflection" HintPath="$(Runtime)\SPTarkov.Reflection.dll" Private="false" />
-    <Reference Include="SemanticVersioning" HintPath="$(Runtime)\SemanticVersioning.dll" Private="false" />
-    <Reference Include="0Harmony" HintPath="$(Runtime)\0Harmony.dll" Private="false" />
+    <PackageReference Include="SPTushonka.Common" Version="5.0.0" PrivateAssets="all" />
+    <PackageReference Include="SPTushonka.DI" Version="5.0.0" PrivateAssets="all" />
+    <PackageReference Include="SPTushonka.Server.Core" Version="5.0.0" PrivateAssets="all" />
+    <PackageReference Include="SPTushonka.Reflection" Version="5.0.0" PrivateAssets="all" />
   </ItemGroup>
+
+  <ItemGroup>
+    <!-- Not referenced, only built first so that its DLL can go into the zip. -->
+    <ProjectReference Include="..\Client\HideoutExtensions.csproj" ReferenceOutputAssembly="false" OutputItemType="ClientAssembly" />
+  </ItemGroup>
+
+  <!-- Every build packs HideoutExtensions.zip into the repository root. It extracts into the SPT folder. -->
+  <Target Name="PackageZip" AfterTargets="Build">
+    <ItemGroup>
+      <PluginFile Include="@(ClientAssembly);@(ClientAssembly->'%(RootDir)%(Directory)%(Filename).xml')" />
+      <PluginFile Include="..\Client\assets\*.png;..\Client\hideoutextensions.bundle;..\README.md;..\LICENSE.txt" />
+      <ServerFile Include="$(TargetPath);..\LICENSE.txt" />
+      <SpotFile Include="..\spots\*.json" />
+    </ItemGroup>
+    <PropertyGroup>
+      <PluginDir>BepInEx\plugins\HideoutExtensions</PluginDir>
+      <ServerModDir>SPT_Runtime\user\mods\$(AssemblyName)</ServerModDir>
+      <ZipStagingDir>$(MSBuildProjectDirectory)\$(IntermediateOutputPath)zip-staging\</ZipStagingDir>
+      <ZipOutputFile>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..\HideoutExtensions.zip'))</ZipOutputFile>
+    </PropertyGroup>
+    <RemoveDir Directories="$(ZipStagingDir)" />
+    <Copy SourceFiles="@(PluginFile)" DestinationFolder="$(ZipStagingDir)$(PluginDir)" />
+    <Copy SourceFiles="@(ServerFile)" DestinationFolder="$(ZipStagingDir)$(ServerModDir)" />
+    <Copy SourceFiles="@(SpotFile)" DestinationFolder="$(ZipStagingDir)$(ServerModDir)\spots" />
+    <ZipDirectory SourceDirectory="$(ZipStagingDir)" DestinationFile="$(ZipOutputFile)" Overwrite="true" />
+    <RemoveDir Directories="$(ZipStagingDir)" />
+    <Message Importance="high" Text="Packaged $(ZipOutputFile)" />
+  </Target>
+
+  <Target Name="DeployToGame" AfterTargets="PackageZip" Condition="'$(DeployToGame)' == 'true'">
+    <Error Condition="!Exists('$(TarkovDir)\BepInEx\core\BepInEx.Unity.IL2CPP.dll')" Text="'$(TarkovDir)' doesn't look like an SPT 5 folder. Pass -p:TarkovDir=&lt;SPT 5.0 folder&gt;." />
+    <!-- The installed spots folder is the mod's: it's made to match this build. -->
+    <ItemGroup>
+      <OldSpot Include="$(TarkovDir)\$(ServerModDir)\spots\*.json" />
+    </ItemGroup>
+    <Copy SourceFiles="@(PluginFile)" DestinationFolder="$(TarkovDir)\$(PluginDir)" />
+    <Copy SourceFiles="@(ServerFile)" DestinationFolder="$(TarkovDir)\$(ServerModDir)" />
+    <Delete Files="@(OldSpot)" />
+    <Copy SourceFiles="@(SpotFile)" DestinationFolder="$(TarkovDir)\$(ServerModDir)\spots" />
+    <Message Importance="high" Text="Deployed to $(TarkovDir)" />
+  </Target>
 
 </Project>

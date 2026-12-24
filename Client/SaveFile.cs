@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using Newtonsoft.Json;
 
 namespace HideoutExtensions
 {
@@ -41,7 +40,7 @@ namespace HideoutExtensions
                 // A save that got as far as its temporary file but not the swap: that's the newest.
                 if (!File.Exists(path) && File.Exists(path + ".tmp")) File.Move(path + ".tmp", path);
                 if (!File.Exists(path)) return null;
-                return JsonConvert.DeserializeObject<T>(File.ReadAllText(path));
+                return Json.Read<T>(File.ReadAllText(path));
             }
             catch (Exception e)
             {

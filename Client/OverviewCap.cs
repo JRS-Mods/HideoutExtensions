@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using SPTushonka.Reflection.Il2Cpp;
 using UnityEngine;
 
 namespace HideoutExtensions
@@ -32,9 +33,8 @@ namespace HideoutExtensions
                 if (s == null) return;
                 holed = new Material(s) { name = "HideoutExtensions cap" };
             }
-            var list = new List<Vector4>(MaxHoles);
-            for (int i = 0; i < MaxHoles; i++)
-                list.Add(i < holes.Count ? new Vector4(holes[i].xMin, holes[i].yMin, holes[i].xMax, holes[i].yMax) : Vector4.zero);
+            var list = new Vector4[MaxHoles];
+            for (int i = 0; i < Mathf.Min(holes.Count, MaxHoles); i++) list[i] = new Vector4(holes[i].xMin, holes[i].yMin, holes[i].xMax, holes[i].yMax);
             holed.SetVectorArray("_Holes", list);
             holed.SetFloat("_HoleCount", Mathf.Min(holes.Count, MaxHoles));
             cap.sharedMaterial = holed;
@@ -89,7 +89,7 @@ namespace HideoutExtensions
             }
             try
             {
-                Shader s = bundle?.LoadAsset<Shader>(name);
+                Shader s = bundle != null ? bundle.LoadAsset<Shader>(name) : null;
                 return s != null && s.isSupported ? s : null;
             }
             catch (Exception e) { Plugin.Log.LogWarning($"The {name} shader couldn't be loaded: " + e.Message); return null; }

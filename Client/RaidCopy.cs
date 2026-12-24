@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Newtonsoft.Json;
+using System.Text.Json.Serialization;
 using UnityEngine;
 
 namespace HideoutExtensions
@@ -15,11 +15,11 @@ namespace HideoutExtensions
     {
         internal sealed class Snapshot
         {
-            [JsonProperty("built")] public List<string> Built = new List<string>();
-            [JsonProperty("areas")] public Dictionary<string, AreaMover.Placement> Areas = new Dictionary<string, AreaMover.Placement>();
+            [JsonPropertyName("built")] public List<string> Built = new List<string>();
+            [JsonPropertyName("areas")] public Dictionary<string, AreaMover.Placement> Areas = new Dictionary<string, AreaMover.Placement>();
             /// <summary>The floor plan: walls, doors and openings in the rooms, and through the hideout's own walls. Missing
             /// (a snapshot from before 1.4): the playing profile's own.</summary>
-            [JsonProperty("plans")] public Dictionary<string, RoomPlan> Plans;
+            [JsonPropertyName("plans")] public Dictionary<string, RoomPlan> Plans;
         }
 
         /// <summary>The playing profile's built rooms and moved areas.</summary>
@@ -39,14 +39,14 @@ namespace HideoutExtensions
             catch (Exception e) { Plugin.Log.LogError("Couldn't take the hideout's rooms and layout for a raid: " + e); }
             Plugin.Log.LogInfo($"Hideout for a raid: {snapshot.Built.Count} room(s) built, {snapshot.Areas.Count} area(s) moved, " +
                                $"{snapshot.Plans?.Count ?? 0} floor plan(s), {(snapshot.Plans != null && snapshot.Plans.TryGetValue(FloorPlan.HideoutKey, out RoomPlan through) ? through.Doors.Count : 0)} doorway(s) through the hideout's walls.");
-            return JsonConvert.SerializeObject(snapshot);
+            return Json.Write(snapshot);
         }
 
         internal static string AddRoom(string json)
         {
             try
             {
-                SpotInfo spot = JsonConvert.DeserializeObject<SpotInfo>(json);
+                SpotInfo spot = Json.Read<SpotInfo>(json);
                 return Extensions.AddRaidRoom(spot);
             }
             catch (Exception e)
@@ -61,7 +61,7 @@ namespace HideoutExtensions
         {
             try
             {
-                Snapshot snapshot = string.IsNullOrEmpty(json) ? new Snapshot() : JsonConvert.DeserializeObject<Snapshot>(json) ?? new Snapshot();
+                Snapshot snapshot = string.IsNullOrEmpty(json) ? new Snapshot() : Json.Read<Snapshot>(json) ?? new Snapshot();
                 GameObject style = GameObject.Find("STYLE");
                 if (style == null || style.transform.Find("Wall") == null)
                 {

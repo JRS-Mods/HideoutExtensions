@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
-using System.Runtime.Serialization;
+using System.Runtime.CompilerServices;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -31,7 +31,7 @@ namespace HideoutExtensions.Tests
                 float[] values = { corners[v].x, corners[v].y, corners[v].z, corners[v].x / 4, corners[v].y / 3 };
                 for (int k = 0; k < values.Length; k++) Buffer.BlockCopy(BitConverter.GetBytes(values[k]), 0, bytes, v * stride + k * 4, 4);
             }
-            object source = FormatterServices.GetUninitializedObject(SourceType);
+            object source = RuntimeHelpers.GetUninitializedObject(SourceType);
             Set(source, "attributes", new[]
             {
                 new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 3, 0),

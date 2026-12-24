@@ -2,7 +2,9 @@
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
-using HarmonyLib;
+using BepInEx.Unity.IL2CPP;
+using SPTushonka.Reflection.Il2Cpp;
+using UnityEngine;
 
 namespace HideoutExtensions
 {
@@ -12,43 +14,50 @@ namespace HideoutExtensions
     /// It also makes the hideout itself lighter to draw (<see cref="Performance"/>).
     /// </summary>
     [BepInPlugin(Id, "JRS-HideoutExtensions", Version)]
-    public sealed class Plugin : BaseUnityPlugin
+    public sealed class Plugin : BasePlugin
     {
         public const string Id = "jrs.hideoutextensions";
-        public const string Version = "1.5.1";
-        internal static ManualLogSource Log;
+        public const string Version = "2.0.0";
+        internal static new ManualLogSource Log;
         internal static ConfigEntry<bool> Enabled;
         internal static string Folder;
-        private Harmony harmony;
-        private bool ready;
 
-        private void Awake()
+        public override void Load()
         {
-            Log = Logger;
-            Folder = System.IO.Path.GetDirectoryName(Info.Location);
+            Log = base.Log;
+            Folder = System.IO.Path.GetDirectoryName(typeof(Plugin).Assembly.Location);
+            Il2CppInjection.RegisterAll(typeof(Plugin).Assembly, Log);
             Enabled = Config.Bind("General", "Enabled", true,
                 "Put room extensions in the hideout. Off: the hideout is left exactly as the game has it (built rooms stay built and come back when it's on).");
             Performance.Bind(Config);
             AreaMover.Bind(Config);
             OverviewZoom.Bind(Config);
             FloorPlanEditor.Bind(Config);
-            harmony = new Harmony(Id);
-            try { Interaction.Patch(harmony); ready = true; }
-            catch (Exception e) { Logger.LogError("The interaction prompt couldn't be set up, so room extensions are off this session: " + e); }
-            try { Extensions.PatchStyle(harmony); }
-            catch (Exception e) { Logger.LogWarning("The hideout's customization can't be followed as it happens, so it's looked at every second instead: " + e.Message); }
-            try { OverviewZoom.Patch(harmony); }
-            catch (Exception e) { Logger.LogError("The overview's zoom couldn't be extended: " + e); }
-            try { HideoutScene.Patch(harmony); }
-            catch (Exception e) { Logger.LogWarning("The hideout's screen can't be hooked, so it's looked for every couple of seconds instead: " + e.Message); }
-            try { Lighting.Patch(harmony); }
-            catch (Exception e) { Logger.LogError("The light switch couldn't be followed, so the rooms' lamps stay as they are: " + e); }
-            Logger.LogInfo($"Hideout Extensions {Version} loaded.");
+            try { Interaction.Patch(); Runner.Ready = true; }
+            catch (Exception e) { Log.LogError("The interaction prompt couldn't be set up, so room extensions are off this session: " + e); }
+            try { Extensions.PatchStyle(); }
+            catch (Exception e) { Log.LogWarning("The hideout's customization can't be followed as it happens, so it's looked at every second instead: " + e.Message); }
+            try { OverviewZoom.Patch(); }
+            catch (Exception e) { Log.LogError("The overview's zoom couldn't be extended: " + e); }
+            try { HideoutScene.Patch(); }
+            catch (Exception e) { Log.LogWarning("The hideout's screen can't be hooked, so it's looked for every couple of seconds instead: " + e.Message); }
+            try { Lighting.Patch(); }
+            catch (Exception e) { Log.LogError("The light switch couldn't be followed, so the rooms' lamps stay as they are: " + e); }
+            AddComponent<Runner>();
+            Log.LogInfo($"Hideout Extensions {Version} loaded.");
         }
+    }
+
+    /// <summary>The plugin's frames: a BepInEx 6 plugin isn't a component itself.</summary>
+    internal sealed class Runner : MonoBehaviour
+    {
+        internal static bool Ready;
+
+        public Runner(IntPtr pointer) : base(pointer) { }
 
         private void Update()
         {
-            if (ready) Extensions.Tick(Enabled.Value);
+            if (Ready) Extensions.Tick(Plugin.Enabled.Value);
             Performance.Tick();
             AreaMover.Tick();
             OverviewZoom.Tick();
@@ -59,9 +68,7 @@ namespace HideoutExtensions
         private void OnApplicationQuit()
         {
             try { FloorPlanEditor.Close(); }
-            catch (Exception e) { Logger.LogWarning("Saving the floor plan on quit: " + e.Message); }
+            catch (Exception e) { Plugin.Log.LogWarning("Saving the floor plan on quit: " + e.Message); }
         }
-
-        private void OnDestroy() => harmony?.UnpatchSelf();
     }
 }
